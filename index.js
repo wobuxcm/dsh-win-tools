@@ -151,7 +151,7 @@ export function apply(ctx) {
         // ---------------------------------------------------------------- Codex Computer Use
         defineTool({
           name: 'pc_computer',
-          description: 'Codex-style Computer Use loop: execute one or a batch of desktop actions (click, double-click, triple-click, right-click, move, mouse-down, mouse-up, drag, scroll, type, key, wait, zoom, screenshot) and automatically return the updated screenshot. Supports screenshot-space coords (default, 1:1 with the shown PNG), normalized 0..1000 coords, physical coords, or markId from annotated screenshots.',
+          description: 'Codex-style Computer Use loop: execute a batch of desktop actions (click, double-click, triple-click, right-click, move, mouse-down, mouse-up, drag, scroll, type, key, wait, zoom, screenshot) and automatically return the updated screenshot. FAST TIP: Always batch multi-step interactions (e.g. [click, type, key("enter")]) into ONE actions[] call instead of 1 action per turn. Supports screenshot-space coords (default, 1:1 with the shown PNG), normalized 0..1000 coords, physical coords, or markId.',
           parameters: {
             actions: {
               type: 'array',
@@ -182,8 +182,9 @@ export function apply(ctx) {
             returnScreen: { type: 'boolean', description: 'Return a fresh screenshot after actions (default true).' },
             annotate: { type: 'boolean', description: 'Annotate returned screenshot with Set-of-Mark boxes + marks[] table.' },
             grid: { type: 'boolean', description: 'Overlay pixel coordinate grid on returned screenshot.' },
-            scale: { type: 'integer', description: 'Longest edge of returned PNG (default 1600).' },
-            settleMs: { type: 'integer', description: 'Settle wait after actions before screenshot (default 250).' },
+            scale: { type: 'integer', description: 'Longest edge of returned PNG (default 1280 for fast vision latency; raise to 1600 or use zoom for tiny UI).' },
+            settleMs: { type: 'integer', description: 'Settle wait after actions before screenshot (default 100).' },
+            waitStable: { type: 'boolean', description: 'Wait for frame stability after actions (default false for speed; set true for slow animations).' },
           },
           output: { schema: OUTPUT_SCHEMA, render: renderWithImage },
           async execute(args) {
@@ -195,13 +196,14 @@ export function apply(ctx) {
         // ---------------------------------------------------------------- Muse Browser Agent
         defineTool({
           name: 'pc_browser_tabs',
-          description: 'Muse-style browser session & tab manager. Uses the connected Chrome MV3 extension (reusing real logged-in Chrome inside a dedicated "DSH Agent" Tab Group with background CDP) or seamlessly falls back to a persistent local Chromium session. Actions: status, list, open, switch, close, adopt_active, release, take_control, resume_control, close_session, rotate_token.',
+          description: 'Muse-style browser session & tab manager. Uses the connected Chrome MV3 extension (reusing real logged-in Chrome inside a dedicated "DSH Agent" Tab Group) or falls back to persistent Chromium. FAST TIP: action="open" and "adopt_active" automatically return the initial @bRef snapshot (no separate pc_browser_snapshot call needed!). Actions: status, list, open, switch, close, adopt_active, release, take_control, resume_control, close_session, rotate_token.',
           parameters: {
             action: { type: 'string', required: true, enum: ['status', 'list', 'open', 'switch', 'close', 'adopt_active', 'release', 'take_control', 'resume_control', 'close_session', 'rotate_token'] },
             channel: { type: 'string', enum: ['auto', 'extension', 'playwright'], description: 'auto prefers connected Chrome extension.' },
             tabId: { type: 'string', description: 'Target tab id (number or pw-* string).' },
             url: { type: 'string', description: 'URL for action=open.' },
             active: { type: 'boolean', description: 'Whether to visually focus the tab in Chrome (default false for background Muse mode).' },
+            returnSnapshot: { type: 'boolean', description: 'Auto-return initial @bRef snapshot on open/adopt_active (default true).' },
             cdp: { type: 'string', description: 'Optional CDP endpoint for playwright channel.' },
             profile: { type: 'string', description: 'Optional persistent profile directory.' },
             headful: { type: 'boolean', description: 'Show browser window for playwright channel (default true).' },
@@ -232,7 +234,7 @@ export function apply(ctx) {
 
         defineTool({
           name: 'pc_browser_act',
-          description: 'Muse-style multi-step browser actions using @bRef from pc_browser_snapshot (or viewport x/y) with trusted native CDP/Playwright input events (works in background tabs without stealing keyboard/mouse). Enforces Sentinel L2 approval for payments/checkouts/destructive commits and returns the refreshed page snapshot (and optional screenshot).',
+          description: 'Muse-style multi-step browser actions using @bRef from pc_browser_snapshot/pc_browser_tabs (or viewport x/y) with trusted native CDP input. FAST TIP: Batch related actions (e.g. [type(enter:true), wait] or [click, scroll]) into one actions[] array to cut round-trips. Enforces Sentinel L2 approval and returns the refreshed compact @bRef snapshot.',
           parameters: {
             actions: {
               type: 'array',

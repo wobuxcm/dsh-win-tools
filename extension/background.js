@@ -110,7 +110,7 @@ async function connect() {
     ws.onopen = () => {
       state.connecting = false
       state.connected = true
-      sendWs({ event: 'hello', data: { name: 'dsh-muse-extension', version: '0.3.2' } })
+      sendWs({ event: 'hello', data: { name: 'dsh-muse-extension', version: '0.3.3' } })
       pushLog('system', `Connected to ws://127.0.0.1:${state.port}`)
     }
     ws.onmessage = (ev) => {
@@ -238,7 +238,7 @@ function buildOverlayInstallScript(statusText = 'DSH AI 正在操作此标签页
         position: fixed; top: 0; left: 0; width: 28px; height: 28px;
         pointer-events: none; opacity: 1;
         transform: translate3d(50vw, 45vh, 0);
-        transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease;
+        transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), opacity 120ms ease;
         filter: drop-shadow(0 3px 8px rgba(16, 212, 180, 0.8));
       }
       .cursor-tag {
@@ -567,9 +567,9 @@ async function dispatchKeyCombo(tabId, combo) {
 
 async function dispatchMouseClick(tabId, x, y, button = 'left', clickCount = 1, label = '') {
   await animateOverlayCursor(tabId, x, y, false, label ? `DSH AI · 点击「${label.slice(0, 24)}」` : 'DSH AI · 正在点击')
-  await sleep(320)
+  await sleep(170)
   await animateOverlayCursor(tabId, x, y, true, null)
-  await sleep(140)
+  await sleep(70)
   await cdp(tabId, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none', clickCount: 0 })
   for (let i = 1; i <= clickCount; i += 1) {
     await cdp(tabId, 'Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button, clickCount: i })
@@ -578,6 +578,28 @@ async function dispatchMouseClick(tabId, x, y, button = 'left', clickCount = 1, 
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+/** Wait for a tab to reach status="complete" (returns immediately if already loaded, capped at maxMs). */
+function waitForTabComplete(tabId, maxMs = 3500) {
+  return new Promise((resolve) => {
+    let done = false
+    const finish = () => {
+      if (done) return
+      done = true
+      clearTimeout(timer)
+      chrome.tabs.onUpdated.removeListener(onUpd)
+      resolve()
+    }
+    const onUpd = (id, info) => {
+      if (id === tabId && info.status === 'complete') finish()
+    }
+    chrome.tabs.onUpdated.addListener(onUpd)
+    const timer = setTimeout(finish, maxMs)
+    chrome.tabs.get(tabId).then((t) => {
+      if (t && t.status === 'complete' && t.url && t.url !== 'about:blank') finish()
+    }).catch(() => finish())
+  })
+}
 
 // ---------------------------------------------------------------- RPC Handlers
 
@@ -623,7 +645,7 @@ async function executeRpc(method, p) {
     if (isBlockedUrl(url)) return { ok: false, code: 'BLOCKED_URL', message: `Privileged URL blocked: ${url}` }
     const tab = await chrome.tabs.create({ url, active: Boolean(p.active) })
     await ensureTabInGroup(tab.id)
-    if (url !== 'about:blank') await sleep(900)
+    if (url !== 'about:blank') await waitForTabComplete(tab.id, 3500)
     await ensureDebugger(tab.id, 'DSH AI · 正在打开页面').catch(() => {})
     const fresh = await chrome.tabs.get(tab.id)
     pushLog('agent', `Opened tab #${tab.id}: ${url}`)
@@ -688,7 +710,8 @@ async function executeRpc(method, p) {
         await cdp(tabId, 'Page.navigateToHistoryEntry', { entryId: hist.entries[idx].id })
       }
     }
-    await sleep(Math.max(400, Number(p.waitMs || 700)))
+    if (p.waitMs) await sleep(Math.min(10000, Number(p.waitMs)))
+    else await waitForTabComplete(tabId, 3000)
     await ensureOverlay(tabId, 'DSH AI · 正在读取页面')
     const t = await chrome.tabs.get(tabId)
     pushLog('agent', `Navigated tab #${tabId} -> ${t.url}`)
@@ -738,12 +761,12 @@ async function executeRpc(method, p) {
       await dispatchMouseClick(tabId, x, y, button, count, p.label || '')
     } else if (action === 'hover' || action === 'move') {
       await animateOverlayCursor(tabId, x, y, false, 'DSH AI · 正在悬停')
-      await sleep(120)
+      await sleep(70)
       await cdp(tabId, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none', clickCount: 0 })
     } else if (action === 'type' || action === 'fill') {
       if (x !== undefined && y !== undefined) {
         await dispatchMouseClick(tabId, x, y, 'left', 1, p.label || '输入框')
-        await sleep(50)
+        await sleep(30)
       }
       await updateOverlayStatus(tabId, 'DSH AI · 正在输入内容')
       if (p.clear || action === 'fill') {
@@ -763,7 +786,7 @@ async function executeRpc(method, p) {
       const sx = x !== undefined ? x : 520
       const sy = y !== undefined ? y : 340
       await animateOverlayCursor(tabId, sx, sy, false, dy < 0 ? 'DSH AI · 向上滚动' : 'DSH AI · 向下滚动')
-      await sleep(180)
+      await sleep(90)
       await cdp(tabId, 'Input.dispatchMouseEvent', {
         type: 'mouseWheel',
         x: sx,
@@ -776,7 +799,7 @@ async function executeRpc(method, p) {
     } else {
       return { ok: false, code: 'BAD_ACTION', message: `unsupported action: ${action}` }
     }
-    await sleep(150)
+    await sleep(80)
     await updateOverlayStatus(tabId, 'DSH AI · 思考下一步…')
     return { ok: true, channel: 'extension', tabId, action }
   }
