@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.3
+
+### 极速瘦身优化（大幅降低每步延迟与模型往返轮次）
+- perf(desktop): `pc_computer` / `pc_screen` 默认长边由 `1600` 调优至 `1280` + PNG `deflateLevel=1`（截图编码提速 ~42%，传图体积减少 ~35%）；`settleMs` 降至 `100ms`、`waitStable` 改为按需开启、批处理步间延迟降至 `35ms`
+- perf(browser): `pc_browser_tabs(action: "open" | "adopt_active")` 默认自动附带首屏精简 `@bRef` 快照，直接砍掉一整轮 LLM 往返
+- perf(browser): Chrome 扩展 `tabs.open` / `page.navigate` 改用事件驱动 `waitForTabComplete`（告别 700~900ms 盲等），虚拟 AI 光标滑行压缩至干脆利落的 `180ms` + `70ms` 水波纹
+- perf(snapshot): 快照默认上限瘦身至 `80` 个视口优先元素 + `1600` 字符预览、剔除冗余默认字段，约减少 40% 快照 JSON Token
+- feat(prompts): 强化 `pc_computer` 与 `pc_browser_act` 工具描述，引导模型合并批量操作
+
 ## 0.3.2
 
 ### Muse / WorkBuddy 同款页面可视化 + 断线重连根治

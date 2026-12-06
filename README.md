@@ -1,6 +1,6 @@
 # @wobuxcm/dsh-win-tools
 
-Windows 桌面控制 + 浏览器智能体插件（DeepSeek Harness 宿主插件，v0.3.2）。融合 **Codex Computer Use** 级桌面闭环与 **Meta Muse** 级双通道浏览器控制，自带全部核心运行时。
+Windows 桌面控制 + 浏览器智能体插件（DeepSeek Harness 宿主插件，v0.3.3）。融合 **Codex Computer Use** 级桌面闭环与 **Meta Muse** 级双通道浏览器控制，自带全部核心运行时。
 
 ## 核心能力（v0.3.x 升级）
 
@@ -51,14 +51,14 @@ Windows 桌面控制 + 浏览器智能体插件（DeepSeek Harness 宿主插件�
 
 ### 1. 安装到 DSH Profile
 
-**推荐方式（直接安装 GitHub Release 离线包，始终为最新 0.3.2）：**
+**推荐方式（直接安装 GitHub Release 离线包，始终为最新 0.3.3）：**
 
 在你的 DSH profile `package.json` 中加入：
 
 ```json
 {
   "dependencies": {
-    "@wobuxcm/dsh-win-tools": "https://github.com/wobuxcm/dsh-win-tools/releases/download/v0.3.2/wobuxcm-dsh-win-tools-0.3.2.tgz"
+    "@wobuxcm/dsh-win-tools": "https://github.com/wobuxcm/dsh-win-tools/releases/download/v0.3.3/wobuxcm-dsh-win-tools-0.3.3.tgz"
   },
   "dsh": {
     "profile": {
