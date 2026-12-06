@@ -235,18 +235,20 @@ function buildOverlayInstallScript(statusText = 'DSH AI 正在操作此标签页
       .btn-take { background: #0ea5e9; color: #fff; }
       .btn-stop { background: #dc2626; color: #fff; }
       .cursor {
-        position: fixed; top: 0; left: 0; width: 26px; height: 26px;
-        pointer-events: none; opacity: 0;
-        transform: translate3d(-100px, -100px, 0);
-        transition: transform 230ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease;
-        filter: drop-shadow(0 2px 6px rgba(16, 212, 180, 0.75));
+        position: fixed; top: 0; left: 0; width: 28px; height: 28px;
+        pointer-events: none; opacity: 1;
+        transform: translate3d(50vw, 45vh, 0);
+        transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease;
+        filter: drop-shadow(0 3px 8px rgba(16, 212, 180, 0.8));
       }
       .cursor-tag {
-        position: absolute; left: 18px; top: 16px;
+        position: absolute; left: 20px; top: 18px;
         background: linear-gradient(135deg, #10d4b4, #0ea5e9);
-        color: #06202b; font-weight: 800; font-size: 9px;
-        padding: 1px 5px; border-radius: 999px; letter-spacing: 0.04em;
-        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        color: #04202c; font-weight: 700; font-size: 11px;
+        padding: 2px 8px; border-radius: 999px; letter-spacing: 0.02em;
+        white-space: nowrap;
+        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.28);
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei UI", sans-serif;
       }
       .ripple {
         position: fixed; width: 24px; height: 24px; border-radius: 50%;
@@ -290,16 +292,30 @@ function buildOverlayInstallScript(statusText = 'DSH AI 正在操作此标签页
 
     const cursor = document.createElement('div');
     cursor.className = 'cursor';
-    cursor.innerHTML = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><path d="M4 3L20 11.5L12.5 13.5L9.5 21L4 3Z" fill="#10d4b4" stroke="#042f2e" stroke-width="1.6" stroke-linejoin="round"/></svg><span class="cursor-tag">AI</span>';
+    cursor.innerHTML = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none"><path d="M4 3L20 11.5L12.5 13.5L9.5 21L4 3Z" fill="#10d4b4" stroke="#042f2e" stroke-width="1.6" stroke-linejoin="round"/></svg>';
+    const cursorTag = document.createElement('span');
+    cursorTag.className = 'cursor-tag';
+    cursorTag.textContent = 'DSH AI';
+    cursor.appendChild(cursorTag);
 
     shadow.append(style, frame, bar, cursor);
     (document.documentElement || document.body).appendChild(host);
 
+    let curX = Math.round(window.innerWidth * 0.5);
+    let curY = Math.round(window.innerHeight * 0.45);
+    cursor.style.transform = 'translate3d(' + curX + 'px,' + curY + 'px,0)';
+
     window.__dshOverlayCtrl = {
-      setStatus(s) { text.textContent = String(s || 'DSH AI 正在操作此标签页'); },
+      setStatus(s) {
+        const str = String(s || 'DSH AI 正在操作此标签页');
+        text.textContent = str;
+        cursorTag.textContent = str.replace(/^DSH AI\s*·?\s*/, '').slice(0, 18) || 'DSH AI';
+      },
       moveTo(x, y) {
+        curX = Math.round(x);
+        curY = Math.round(y);
         cursor.style.opacity = '1';
-        cursor.style.transform = 'translate3d(' + Math.round(x) + 'px,' + Math.round(y) + 'px,0)';
+        cursor.style.transform = 'translate3d(' + curX + 'px,' + curY + 'px,0)';
       },
       ripple(x, y) {
         const r = document.createElement('div');
@@ -307,9 +323,12 @@ function buildOverlayInstallScript(statusText = 'DSH AI 正在操作此标签页
         r.style.left = Math.round(x) + 'px';
         r.style.top = Math.round(y) + 'px';
         shadow.appendChild(r);
-        setTimeout(() => r.remove(), 460);
+        setTimeout(() => r.remove(), 480);
       },
-      setBarVisible(v) { bar.style.opacity = v ? '1' : '0'; },
+      setBarVisible(v) {
+        bar.style.opacity = v ? '1' : '0';
+        cursor.style.opacity = v ? '1' : '0';
+      },
       destroy() {
         try { host.remove(); } catch {}
         delete window.__dshOverlayCtrl;
@@ -547,8 +566,10 @@ async function dispatchKeyCombo(tabId, combo) {
 }
 
 async function dispatchMouseClick(tabId, x, y, button = 'left', clickCount = 1, label = '') {
-  await animateOverlayCursor(tabId, x, y, true, label ? `DSH AI · 点击「${label.slice(0, 24)}」` : 'DSH AI · 正在点击')
-  await sleep(160)
+  await animateOverlayCursor(tabId, x, y, false, label ? `DSH AI · 点击「${label.slice(0, 24)}」` : 'DSH AI · 正在点击')
+  await sleep(320)
+  await animateOverlayCursor(tabId, x, y, true, null)
+  await sleep(140)
   await cdp(tabId, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none', clickCount: 0 })
   for (let i = 1; i <= clickCount; i += 1) {
     await cdp(tabId, 'Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button, clickCount: i })
@@ -739,11 +760,14 @@ async function executeRpc(method, p) {
     } else if (action === 'scroll') {
       const dx = Number(p.dx ?? 0)
       const dy = Number(p.dy ?? (p.direction === 'up' ? -500 : 500))
-      await updateOverlayStatus(tabId, dy < 0 ? 'DSH AI · 向上滚动' : 'DSH AI · 向下滚动')
+      const sx = x !== undefined ? x : 520
+      const sy = y !== undefined ? y : 340
+      await animateOverlayCursor(tabId, sx, sy, false, dy < 0 ? 'DSH AI · 向上滚动' : 'DSH AI · 向下滚动')
+      await sleep(180)
       await cdp(tabId, 'Input.dispatchMouseEvent', {
         type: 'mouseWheel',
-        x: x !== undefined ? x : 400,
-        y: y !== undefined ? y : 300,
+        x: sx,
+        y: sy,
         deltaX: dx,
         deltaY: dy,
       })
