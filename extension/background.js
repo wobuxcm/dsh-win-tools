@@ -1,18 +1,25 @@
 /**
- * DSH Muse Browser Bridge — Chrome MV3 Service Worker.
+ * DSH Muse Browser Bridge (v0.3.2) — Chrome MV3 Service Worker.
  *
- * Implements Muse-style local browser automation:
- *  - Sandboxes all AI-controlled tabs inside a dedicated "DSH Agent" Tab Group.
+ * Implements Muse / WorkBuddy-grade local browser automation:
+ *  - Sandboxes all AI-controlled tabs inside a dedicated cyan "DSH Agent" Tab Group.
  *  - Uses `chrome.debugger` (CDP 1.3) for Shadow-DOM-aware DOM/AX inspection,
  *    trusted native input dispatch, and background tab screenshots without
- *    stealing user focus.
+ *    stealing desktop mouse/keyboard focus.
+ *  - Injects a sleek Shadow-DOM visual overlay into controlled tabs:
+ *      * Glowing cyan breathing rim around the viewport
+ *      * Smooth animated virtual AI cursor + click ripple
+ *      * Floating in-page "DSH AI · 接管 (Take Control) / 停止" bar wired via
+ *        CDP `Runtime.addBinding` (works even under strict CSP!)
+ *  - Bulletproof MV3 auto-reconnect (always awaits loadConfig() before checking token).
  *  - Hard-blocks privileged browser URLs (chrome://, edge://, settings, passwords).
- *  - Instantly detaches if the user drags a tab out of the DSH Agent group or
- *    clicks "Take Control" in the side panel.
+ *  - Instantly detaches & removes overlay if the user drags a tab out of the group
+ *    or clicks "接管 / Take Control".
  */
 
 const GROUP_TITLE = 'DSH Agent'
 const GROUP_COLOR = 'cyan'
+const OVERLAY_BINDING = '__dshOverlayAction'
 const BLOCKED_PREFIXES = [
   'chrome://',
   'chrome-extension://',
@@ -28,6 +35,7 @@ const BLOCKED_PREFIXES = [
 const state = {
   ws: null,
   connected: false,
+  connecting: false,
   port: 19222,
   token: '',
   groupId: null,
@@ -67,7 +75,7 @@ function broadcastState() {
   }).catch(() => {})
 }
 
-// ---------------------------------------------------------------- WebSocket bridge
+// ---------------------------------------------------------------- WebSocket bridge (MV3 bulletproof reconnect)
 
 async function loadConfig() {
   const data = await chrome.storage.local.get(['port', 'token'])
@@ -84,6 +92,7 @@ function sendWs(obj) {
 }
 
 async function connect() {
+  if (state.connecting) return
   await loadConfig()
   if (!state.token) {
     state.connected = false
@@ -93,13 +102,15 @@ async function connect() {
   if (state.ws && (state.ws.readyState === WebSocket.OPEN || state.ws.readyState === WebSocket.CONNECTING)) {
     return
   }
+  state.connecting = true
   const url = `ws://127.0.0.1:${state.port}?token=${encodeURIComponent(state.token)}`
   try {
     const ws = new WebSocket(url)
     state.ws = ws
     ws.onopen = () => {
+      state.connecting = false
       state.connected = true
-      sendWs({ event: 'hello', data: { name: 'dsh-muse-extension', version: '0.3.1' } })
+      sendWs({ event: 'hello', data: { name: 'dsh-muse-extension', version: '0.3.2' } })
       pushLog('system', `Connected to ws://127.0.0.1:${state.port}`)
     }
     ws.onmessage = (ev) => {
@@ -116,15 +127,18 @@ async function connect() {
       }
     }
     ws.onclose = () => {
+      state.connecting = false
       if (state.ws === ws) state.ws = null
       state.connected = false
       broadcastState()
       scheduleReconnect()
     }
     ws.onerror = () => {
+      state.connecting = false
       try { ws.close() } catch {}
     }
   } catch {
+    state.connecting = false
     scheduleReconnect()
   }
 }
@@ -134,15 +148,236 @@ function scheduleReconnect() {
   state.reconnectTimer = setTimeout(() => {
     state.reconnectTimer = null
     connect()
-  }, 3000)
+  }, 2500)
 }
 
-// Keep MV3 service worker awake while connected
-chrome.alarms.create('dsh-keepalive', { periodInMinutes: 0.4 })
-chrome.alarms.onAlarm.addListener((alarm) => {
+// Keep MV3 service worker awake and ALWAYS load config before deciding to reconnect
+chrome.alarms.create('dsh-keepalive', { periodInMinutes: 0.5 })
+chrome.alarms.onAlarm.addListener(async (alarm) => {
   if (alarm.name === 'dsh-keepalive') {
-    if (!state.connected && state.token) connect()
-    else if (state.connected) sendWs({ event: 'heartbeat', data: { tabs: state.controlledTabs.size } })
+    if (!state.connected) {
+      await connect()
+    } else {
+      sendWs({ event: 'heartbeat', data: { tabs: state.controlledTabs.size } })
+    }
+  }
+})
+
+chrome.runtime.onStartup.addListener(() => { connect() })
+chrome.runtime.onInstalled.addListener(() => { connect() })
+chrome.tabs.onActivated.addListener(() => { if (!state.connected) connect() })
+
+// ---------------------------------------------------------------- Muse In-Page Visual Overlay (Glow + Cursor + Take Control)
+
+function buildOverlayInstallScript(statusText = 'DSH AI 正在操作此标签页') {
+  const safeStatus = JSON.stringify(String(statusText))
+  return `(() => {
+    if (window.__dshOverlayCtrl) {
+      window.__dshOverlayCtrl.setStatus(${safeStatus});
+      return true;
+    }
+    const host = document.createElement('div');
+    host.id = '__dsh_muse_overlay__';
+    host.setAttribute('data-dsh-overlay', '1');
+    host.style.cssText = 'position:fixed!important;inset:0!important;z-index:2147483647!important;pointer-events:none!important;margin:0!important;padding:0!important;';
+    const shadow = host.attachShadow({ mode: 'open' });
+
+    const style = document.createElement('style');
+    style.textContent = \`
+      @keyframes dshGlow {
+        0%, 100% { box-shadow: inset 0 0 18px 4px rgba(16, 212, 180, 0.58), inset 0 0 4px 2px rgba(56, 189, 248, 0.72); }
+        50% { box-shadow: inset 0 0 30px 7px rgba(16, 212, 180, 0.82), inset 0 0 6px 2px rgba(56, 189, 248, 0.95); }
+      }
+      @keyframes dshPulse {
+        0%, 100% { opacity: 1; transform: scale(1); }
+        50% { opacity: 0.45; transform: scale(0.82); }
+      }
+      @keyframes dshRipple {
+        0% { transform: translate(-50%, -50%) scale(0.2); opacity: 0.95; }
+        100% { transform: translate(-50%, -50%) scale(2.4); opacity: 0; }
+      }
+      .frame {
+        position: fixed; inset: 0; pointer-events: none;
+        animation: dshGlow 2.4s ease-in-out infinite;
+        box-sizing: border-box;
+      }
+      .bar {
+        position: fixed; top: 14px; left: 50%; transform: translateX(-50%);
+        pointer-events: auto;
+        display: flex; align-items: center; gap: 10px;
+        background: rgba(15, 23, 34, 0.92);
+        backdrop-filter: blur(12px);
+        -webkit-backdrop-filter: blur(12px);
+        border: 1px solid rgba(56, 189, 248, 0.48);
+        box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35), 0 0 14px rgba(16, 212, 180, 0.28);
+        border-radius: 999px;
+        padding: 6px 10px 6px 14px;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei UI", sans-serif;
+        font-size: 12.5px; color: #f1f5f9;
+        user-select: none;
+        transition: opacity 150ms ease;
+      }
+      .dot {
+        width: 9px; height: 9px; border-radius: 50%;
+        background: #10d4b4;
+        box-shadow: 0 0 8px #10d4b4;
+        animation: dshPulse 1.5s ease-in-out infinite;
+        flex-shrink: 0;
+      }
+      .text { max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+      .btn {
+        border: none; border-radius: 999px; padding: 4px 12px;
+        font-size: 12px; font-weight: 600; cursor: pointer;
+        transition: filter 120ms ease, transform 100ms ease;
+      }
+      .btn:hover { filter: brightness(1.12); }
+      .btn:active { transform: scale(0.96); }
+      .btn-take { background: #0ea5e9; color: #fff; }
+      .btn-stop { background: #dc2626; color: #fff; }
+      .cursor {
+        position: fixed; top: 0; left: 0; width: 26px; height: 26px;
+        pointer-events: none; opacity: 0;
+        transform: translate3d(-100px, -100px, 0);
+        transition: transform 230ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease;
+        filter: drop-shadow(0 2px 6px rgba(16, 212, 180, 0.75));
+      }
+      .cursor-tag {
+        position: absolute; left: 18px; top: 16px;
+        background: linear-gradient(135deg, #10d4b4, #0ea5e9);
+        color: #06202b; font-weight: 800; font-size: 9px;
+        padding: 1px 5px; border-radius: 999px; letter-spacing: 0.04em;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      }
+      .ripple {
+        position: fixed; width: 24px; height: 24px; border-radius: 50%;
+        border: 2.5px solid #10d4b4;
+        background: rgba(16, 212, 180, 0.22);
+        pointer-events: none;
+        animation: dshRipple 420ms ease-out forwards;
+      }
+    \`;
+
+    const frame = document.createElement('div');
+    frame.className = 'frame';
+
+    const bar = document.createElement('div');
+    bar.className = 'bar';
+    const dot = document.createElement('span');
+    dot.className = 'dot';
+    const text = document.createElement('span');
+    text.className = 'text';
+    text.textContent = ${safeStatus};
+
+    const btnTake = document.createElement('button');
+    btnTake.className = 'btn btn-take';
+    btnTake.textContent = '接管';
+    btnTake.title = 'Take control of this tab';
+    btnTake.addEventListener('click', (e) => {
+      e.stopPropagation();
+      try { window.${OVERLAY_BINDING} && window.${OVERLAY_BINDING}(JSON.stringify({ action: 'take_control' })); } catch {}
+    });
+
+    const btnStop = document.createElement('button');
+    btnStop.className = 'btn btn-stop';
+    btnStop.textContent = '停止';
+    btnStop.title = 'Stop AI & release all tabs';
+    btnStop.addEventListener('click', (e) => {
+      e.stopPropagation();
+      try { window.${OVERLAY_BINDING} && window.${OVERLAY_BINDING}(JSON.stringify({ action: 'stop' })); } catch {}
+    });
+
+    bar.append(dot, text, btnTake, btnStop);
+
+    const cursor = document.createElement('div');
+    cursor.className = 'cursor';
+    cursor.innerHTML = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none"><path d="M4 3L20 11.5L12.5 13.5L9.5 21L4 3Z" fill="#10d4b4" stroke="#042f2e" stroke-width="1.6" stroke-linejoin="round"/></svg><span class="cursor-tag">AI</span>';
+
+    shadow.append(style, frame, bar, cursor);
+    (document.documentElement || document.body).appendChild(host);
+
+    window.__dshOverlayCtrl = {
+      setStatus(s) { text.textContent = String(s || 'DSH AI 正在操作此标签页'); },
+      moveTo(x, y) {
+        cursor.style.opacity = '1';
+        cursor.style.transform = 'translate3d(' + Math.round(x) + 'px,' + Math.round(y) + 'px,0)';
+      },
+      ripple(x, y) {
+        const r = document.createElement('div');
+        r.className = 'ripple';
+        r.style.left = Math.round(x) + 'px';
+        r.style.top = Math.round(y) + 'px';
+        shadow.appendChild(r);
+        setTimeout(() => r.remove(), 460);
+      },
+      setBarVisible(v) { bar.style.opacity = v ? '1' : '0'; },
+      destroy() {
+        try { host.remove(); } catch {}
+        delete window.__dshOverlayCtrl;
+      },
+    };
+    return true;
+  })()`
+}
+
+async function ensureOverlay(tabId, statusText) {
+  if (!state.attachedTabs.has(tabId)) return
+  try {
+    await cdp(tabId, 'Runtime.enable', {})
+    await cdp(tabId, 'Runtime.addBinding', { name: OVERLAY_BINDING })
+    await cdp(tabId, 'Runtime.evaluate', { expression: buildOverlayInstallScript(statusText), returnByValue: true })
+  } catch {}
+}
+
+async function updateOverlayStatus(tabId, statusText) {
+  if (!state.attachedTabs.has(tabId)) return
+  try {
+    await cdp(tabId, 'Runtime.evaluate', {
+      expression: `if (window.__dshOverlayCtrl) window.__dshOverlayCtrl.setStatus(${JSON.stringify(String(statusText))}); else (${buildOverlayInstallScript(statusText)});`,
+      returnByValue: true,
+    })
+  } catch {}
+}
+
+async function animateOverlayCursor(tabId, x, y, click = false, statusText = null) {
+  if (!state.attachedTabs.has(tabId)) return
+  try {
+    const parts = [
+      `if (!window.__dshOverlayCtrl) { ${buildOverlayInstallScript(statusText || 'DSH AI 正在操作')}; }`,
+    ]
+    if (statusText) parts.push(`window.__dshOverlayCtrl.setStatus(${JSON.stringify(String(statusText))});`)
+    if (Number.isFinite(x) && Number.isFinite(y)) {
+      parts.push(`window.__dshOverlayCtrl.moveTo(${Math.round(x)}, ${Math.round(y)});`)
+      if (click) parts.push(`window.__dshOverlayCtrl.ripple(${Math.round(x)}, ${Math.round(y)});`)
+    }
+    await cdp(tabId, 'Runtime.evaluate', { expression: `(() => { ${parts.join(' ')} })()`, returnByValue: true })
+  } catch {}
+}
+
+async function removeOverlay(tabId) {
+  if (!state.attachedTabs.has(tabId)) return
+  try {
+    await cdp(tabId, 'Runtime.evaluate', {
+      expression: 'if (window.__dshOverlayCtrl) window.__dshOverlayCtrl.destroy();',
+      returnByValue: true,
+    })
+  } catch {}
+}
+
+// Listen for in-page "接管" / "停止" button clicks via CDP Runtime.bindingCalled
+chrome.debugger.onEvent.addListener((source, method, params) => {
+  if (method === 'Runtime.bindingCalled' && params && params.name === OVERLAY_BINDING) {
+    let payload = {}
+    try { payload = JSON.parse(String(params.payload || '{}')) } catch {}
+    const tabId = source && source.tabId
+    if (payload.action === 'take_control' && tabId !== undefined) {
+      pushLog('user', `Operator clicked Take Control on tab #${tabId}`)
+      detachTab(tabId).then(() => chrome.tabs.ungroup([tabId]).catch(() => {}))
+      sendWs({ event: 'take_control', data: { by: 'in-page-bar', tabId } })
+    } else if (payload.action === 'stop') {
+      pushLog('user', 'Operator clicked Stop on in-page bar')
+      executeRpc('tabs.releaseAll', {}).catch(() => {})
+      sendWs({ event: 'take_control', data: { by: 'in-page-stop', tabId } })
+    }
   }
 })
 
@@ -169,7 +404,7 @@ async function ensureTabInGroup(tabId) {
   return groupId
 }
 
-async function ensureDebugger(tabId) {
+async function ensureDebugger(tabId, statusText) {
   const tab = await chrome.tabs.get(tabId)
   if (!tab) throw new Error(`Tab ${tabId} not found`)
   if (isBlockedUrl(tab.url)) throw new Error(`Privileged URL blocked: ${tab.url}`)
@@ -180,10 +415,12 @@ async function ensureDebugger(tabId) {
     await chrome.debugger.attach({ tabId }, '1.3')
     state.attachedTabs.add(tabId)
   }
+  await ensureOverlay(tabId, statusText || 'DSH AI 正在操作此标签页')
   return tab
 }
 
 async function detachTab(tabId) {
+  await removeOverlay(tabId)
   if (state.attachedTabs.has(tabId)) {
     await chrome.debugger.detach({ tabId }).catch(() => {})
     state.attachedTabs.delete(tabId)
@@ -209,18 +446,22 @@ async function resolveTabId(requestedTabId) {
   }
   const first = state.controlledTabs.values().next().value
   if (first !== undefined) return first
-  // Auto-open a clean blank tab inside the DSH Agent group
   const tab = await chrome.tabs.create({ url: 'about:blank', active: false })
   await ensureTabInGroup(tab.id)
   return tab.id
 }
 
-// Instant takeover when user drags a tab out of the DSH Agent group
-chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
-  if (state.controlledTabs.has(tabId) && changeInfo.groupId !== undefined && changeInfo.groupId !== state.groupId) {
+// Instant takeover when user drags a tab out of DSH Agent group; re-inject overlay on navigation complete
+chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+  if (!state.controlledTabs.has(tabId)) return
+  if (changeInfo.groupId !== undefined && changeInfo.groupId !== state.groupId) {
     pushLog('user', `Tab ${tabId} dragged out of group — control revoked`)
     detachTab(tabId)
     sendWs({ event: 'tab_revoked', data: { tabId } })
+    return
+  }
+  if (changeInfo.status === 'complete' && state.attachedTabs.has(tabId) && tab && !isBlockedUrl(tab.url)) {
+    ensureOverlay(tabId, 'DSH AI 正在浏览页面')
   }
 })
 
@@ -305,7 +546,9 @@ async function dispatchKeyCombo(tabId, combo) {
   })
 }
 
-async function dispatchMouseClick(tabId, x, y, button = 'left', clickCount = 1) {
+async function dispatchMouseClick(tabId, x, y, button = 'left', clickCount = 1, label = '') {
+  await animateOverlayCursor(tabId, x, y, true, label ? `DSH AI · 点击「${label.slice(0, 24)}」` : 'DSH AI · 正在点击')
+  await sleep(160)
   await cdp(tabId, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none', clickCount: 0 })
   for (let i = 1; i <= clickCount; i += 1) {
     await cdp(tabId, 'Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button, clickCount: i })
@@ -360,6 +603,7 @@ async function executeRpc(method, p) {
     const tab = await chrome.tabs.create({ url, active: Boolean(p.active) })
     await ensureTabInGroup(tab.id)
     if (url !== 'about:blank') await sleep(900)
+    await ensureDebugger(tab.id, 'DSH AI · 正在打开页面').catch(() => {})
     const fresh = await chrome.tabs.get(tab.id)
     pushLog('agent', `Opened tab #${tab.id}: ${url}`)
     return { ok: true, channel: 'extension', tabId: fresh.id, url: fresh.url, title: fresh.title, groupId: state.groupId }
@@ -370,6 +614,7 @@ async function executeRpc(method, p) {
     if (!active) return { ok: false, code: 'NO_ACTIVE_TAB', message: 'No active tab found' }
     if (isBlockedUrl(active.url)) return { ok: false, code: 'BLOCKED_URL', message: `Privileged URL blocked: ${active.url}` }
     await ensureTabInGroup(active.id)
+    await ensureDebugger(active.id, 'DSH AI · 已接管当前标签页').catch(() => {})
     pushLog('agent', `Adopted active tab #${active.id}: ${active.title}`)
     return { ok: true, channel: 'extension', tabId: active.id, url: active.url, title: active.title, groupId: state.groupId }
   }
@@ -408,7 +653,7 @@ async function executeRpc(method, p) {
 
   if (method === 'page.navigate') {
     const tabId = await resolveTabId(p.tabId)
-    await ensureDebugger(tabId)
+    await ensureDebugger(tabId, 'DSH AI · 正在跳转页面')
     const action = String(p.action || 'goto')
     if (action === 'goto') {
       if (isBlockedUrl(p.url)) return { ok: false, code: 'BLOCKED_URL', message: `Privileged URL blocked: ${p.url}` }
@@ -423,6 +668,7 @@ async function executeRpc(method, p) {
       }
     }
     await sleep(Math.max(400, Number(p.waitMs || 700)))
+    await ensureOverlay(tabId, 'DSH AI · 正在读取页面')
     const t = await chrome.tabs.get(tabId)
     pushLog('agent', `Navigated tab #${tabId} -> ${t.url}`)
     return { ok: true, channel: 'extension', tabId: t.id, url: t.url, title: t.title }
@@ -440,7 +686,7 @@ async function executeRpc(method, p) {
 
   if (method === 'page.snapshot') {
     const tabId = await resolveTabId(p.tabId)
-    await ensureDebugger(tabId)
+    await ensureDebugger(tabId, 'DSH AI · 正在分析页面')
     const r = await cdp(tabId, 'Runtime.evaluate', { expression: String(p.expression), returnByValue: true, awaitPromise: true })
     if (r.exceptionDetails) {
       return { ok: false, code: 'SNAPSHOT_EVAL_ERROR', message: r.exceptionDetails.text || 'snapshot failed' }
@@ -448,7 +694,10 @@ async function executeRpc(method, p) {
     const snap = (r.result && r.result.value) || {}
     let screenshotBase64 = null
     if (p.screenshot) {
+      // Briefly hide floating bar so model sees unobstructed page content
+      await cdp(tabId, 'Runtime.evaluate', { expression: 'window.__dshOverlayCtrl?.setBarVisible(false)' }).catch(() => {})
       const shot = await cdp(tabId, 'Page.captureScreenshot', { format: 'png' })
+      await cdp(tabId, 'Runtime.evaluate', { expression: 'window.__dshOverlayCtrl?.setBarVisible(true)' }).catch(() => {})
       screenshotBase64 = shot && shot.data ? shot.data : null
     }
     return { ok: true, channel: 'extension', tabId, ...snap, ...(screenshotBase64 ? { screenshotBase64 } : {}) }
@@ -465,14 +714,17 @@ async function executeRpc(method, p) {
       if (x === undefined || y === undefined) return { ok: false, code: 'BAD_ARGS', message: `${action} requires coordinates or ref` }
       const button = action === 'right-click' ? 'right' : (p.button || 'left')
       const count = action === 'double-click' ? 2 : Number(p.clickCount || 1)
-      await dispatchMouseClick(tabId, x, y, button, count)
+      await dispatchMouseClick(tabId, x, y, button, count, p.label || '')
     } else if (action === 'hover' || action === 'move') {
+      await animateOverlayCursor(tabId, x, y, false, 'DSH AI · 正在悬停')
+      await sleep(120)
       await cdp(tabId, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none', clickCount: 0 })
     } else if (action === 'type' || action === 'fill') {
       if (x !== undefined && y !== undefined) {
-        await dispatchMouseClick(tabId, x, y, 'left', 1)
+        await dispatchMouseClick(tabId, x, y, 'left', 1, p.label || '输入框')
         await sleep(50)
       }
+      await updateOverlayStatus(tabId, 'DSH AI · 正在输入内容')
       if (p.clear || action === 'fill') {
         await dispatchKeyCombo(tabId, 'Control+a')
         await dispatchKeyCombo(tabId, 'Backspace')
@@ -482,10 +734,12 @@ async function executeRpc(method, p) {
       }
       if (p.enter) await dispatchKeyCombo(tabId, 'Enter')
     } else if (action === 'press' || action === 'key') {
+      await updateOverlayStatus(tabId, `DSH AI · 按键 ${p.keys || 'Enter'}`)
       await dispatchKeyCombo(tabId, p.keys || 'Enter')
     } else if (action === 'scroll') {
       const dx = Number(p.dx ?? 0)
       const dy = Number(p.dy ?? (p.direction === 'up' ? -500 : 500))
+      await updateOverlayStatus(tabId, dy < 0 ? 'DSH AI · 向上滚动' : 'DSH AI · 向下滚动')
       await cdp(tabId, 'Input.dispatchMouseEvent', {
         type: 'mouseWheel',
         x: x !== undefined ? x : 400,
@@ -499,12 +753,13 @@ async function executeRpc(method, p) {
       return { ok: false, code: 'BAD_ACTION', message: `unsupported action: ${action}` }
     }
     await sleep(150)
+    await updateOverlayStatus(tabId, 'DSH AI · 思考下一步…')
     return { ok: true, channel: 'extension', tabId, action }
   }
 
   if (method === 'page.wait') {
     const tabId = await resolveTabId(p.tabId)
-    await ensureDebugger(tabId)
+    await ensureDebugger(tabId, 'DSH AI · 等待页面就绪…')
     const timeoutMs = Math.max(500, Math.min(60000, Number(p.timeoutMs || 15000)))
     const started = Date.now()
     while (Date.now() - started < timeoutMs) {
@@ -534,6 +789,7 @@ async function executeRpc(method, p) {
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   (async () => {
     if (msg.type === 'get_state') {
+      if (!state.connected) connect()
       const tabs = []
       for (const tabId of state.controlledTabs) {
         try {
@@ -556,6 +812,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       state.token = String(msg.token || '').trim()
       await chrome.storage.local.set({ port: state.port, token: state.token })
       if (state.ws) { try { state.ws.close() } catch {} }
+      state.connecting = false
       await connect()
       sendResponse({ ok: true })
       return
