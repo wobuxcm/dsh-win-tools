@@ -1,96 +1,98 @@
 # @wobuxcm/dsh-win-tools
 
-Windows 桌面控制插件（DeepSeek Harness 宿主插件）。自带全部运行时：没有其它插件依赖。
+Windows 桌面控制 + 浏览器智能体插件（DeepSeek Harness 宿主插件，v0.3.0）。融合 **Codex Computer Use** 级桌面闭环与 **Meta Muse** 级双通道浏览器控制，自带全部核心运行时。
 
-## 工具（15 个 `pc_*`）
+## 核心能力（v0.3.0 升级）
 
-| 工具 | 作用 |
-|---|---|
-| `pc_status` | 无障碍桥接健康、平台、权限、CLI 版本 |
-| `pc_snapshot` | 读无障碍树，返回 `@ref`；支持 `surface` / `waitFor` / `root` / `includeBounds` |
-| `pc_find` | 按 role/name/value/text 直接搜索元素（比全量快照轻） |
-| `pc_read` | 按 `@ref` 读单个属性或状态（text/value/bounds/visible…） |
-| `pc_act` | 按 `ref` 执行无障碍动作，或按坐标注入鼠标/键盘（自绘界面） |
-| `pc_key` | 按键组合（SendInput，Unicode 安全） |
-| `pc_screen` | GDI 截图，返回 PNG 路径并作为图片附件返回；`annotate: true` 叠无障碍框与编号 |
-| `pc_display` | 显示器布局（物理像素）与 DPI |
-| `pc_window` | 列举/聚焦窗口 |
-| `pc_browser` | 浏览器 DOM 操作：title/text/table/links/click/type/shot |
-| `pc_wait` | 进程内轮询：窗口标题 / 像素 / 区域比例 / 画面变化，可附带动作 |
-| `pc_app` | 应用列举/启动/关闭/缩放/最小化/最大化/还原 |
-| `pc_clipboard` | 读写文本剪贴板 |
-| `pc_notify` | 托盘气泡通知 |
-| `pc_pause` | 操作员急停开关（pause/resume/status） |
+- **Codex 级桌面闭环 (`pc_computer`)**：
+  - 单次调用执行批量动作序列（`click` / `double-click` / `triple-click` / `right-click` / `move` / `mouse-down` / `mouse-up` / `drag` / `scroll` / `type` / `key` / `wait` / `zoom`），动作间自动检查急停，结束后等待画面稳定并**自动附带最新截图**。
+  - **统一坐标系**：默认直接使用模型所见 PNG 的像素坐标（`coordSpace: "screenshot"`）或归一化 `0..1000` 坐标（`coordSpace: "normalized"`），自动换算 DPI 与多显示器偏移，告别手工乘缩放系数。
+  - **高速内存 Set-of-Mark 与后台截图**：`pc_screen(annotate: true)` 改为纯内存绘制（<50ms，告别 PowerShell）并返回完整的 `marks[]`（编号 → `@ref` + 中心点）；`captureMode: "background"` 通过 `PrintWindow(PW_RENDERFULLCONTENT)` 后台截窗不抢焦点；支持 `grid: true` 与 `zoom` 局部放大。
+  - **零 PowerShell 原生 Win32**：窗口缩放/最小化/最大化/关闭、多显示器每屏 DPI 枚举、Unicode 剪贴板全部直连 `koffi` + `user32.dll`。
 
-## 安全
+- **Muse 级双通道浏览器控制 (`pc_browser_tabs` / `pc_browser_snapshot` / `pc_browser_act`)**：
+  - **通道 A（首选 · Muse Chrome MV3 扩展）**：加载仓库内 [`extension/`](./extension) 到你的日常 Chrome，通过本地认证 WebSocket（`127.0.0.1` + 256-bit Token）直连插件。
+    - 直接复用已登录网站的 Cookie / Session，无 Playwright 特征；
+    - AI 操作的标签页严格隔离在青色 **`DSH Agent`** 标签组内；
+    - 通过 `chrome.debugger` (CDP 1.3) 在**后台标签页**完成 DOM/Shadow DOM/iframe 快照、原生级可信键鼠派发（`Input.dispatch*`）与截图，**不抢用户键鼠与焦点**；
+    - 拖拽标签页出分组或在侧边栏点击 **Take Control** 立刻 `detach` 回收控制权。
+  - **通道 B（自动兜底 · 常驻 Playwright 会话）**：未连接扩展时自动使用常驻 Chromium 持久化会话（保留多步 SPA 状态与登录态），不再每次调用冷启动/关闭浏览器。
+  - **语义 `@bRef` + 隐私脱敏**：自动生成 `@b1..@bN` 交互元素快照（穿透 Shadow DOM 与同源 iframe），**页内强制剥离密码框/银行卡/CVV 值**并硬拦截 `chrome://`、`edge://`、密码管理器等特权页面。
 
-- **急停（唯一开关）**：全局热键 `Ctrl+Alt+Shift+F12` 切换 `%DSH_HOME%/cua.stop`；文件存在时所有写操作（`pc_act`/`pc_key`/`pc_window` focus/`pc_app`/`pc_wait`）返回 `PAUSED_BY_USER`
-- **黑名单**：点击/按键前检查目标点与前台窗口标题，命中「支付/充值/购买/授权/扫码/付款/收银/转账/下单/结算/微信支付/支付宝」直接返回 `BLOCKED_KEYWORD`
-- **屏幕活动指示**：常驻置顶小条，AI 动键盘鼠标时亮起「AI is operating this PC」，暂停时变灰；点击穿透、不抢焦点，5 秒无动作自动隐藏。设 `PC_INDICATOR=0` 可关闭
-- **日志**：`%DSH_HOME%/win-tools.log`（JSONL）
+- **Sentinel 分级安全护栏与人机接管 (`pc_handoff`)**：
+  - 中英文双语高危动作识别（支付/下单/Checkout/Place Order/转账/删除/授权等，同时检查窗口标题、URL 与目标元素文本）。
+  - 默认 **交互式审批门（`PC_SENTINEL_MODE=gate`）**：遇到高危提交不再只能硬拒，弹窗并在 Chrome 侧边栏推送确认（批准一次 / 批准本域 / 拒绝 / 人工接管）；设 `PC_SENTINEL_MODE=block` 可切回严格硬拒绝模式。
+  - **`pc_handoff`**：遇到验证码、扫码登录、2FA 时暂停并保持窗口/标签页不关闭，人工完成后一键继续。
+  - **可交互状态微控制台 (`bin/indicator.ps1`)**：不抢焦点置顶小条，直接提供 `Pause/Resume` 与 `Done` 按钮（设 `PC_INDICATOR_INTERACTIVE=0` 可退回纯穿透模式）。
 
-## 安装
+---
 
-作为 npm 包安装到 DSH profile：
+## 工具一览（20 个 `pc_*`）
+
+| 分类 | 工具 | 作用 |
+|---|---|---|
+| **Codex 桌面 CUA** | `pc_computer` | 批量桌面动作 + 统一截图/归一化/`markId` 坐标 + `zoom` 放大 + 自动回帧 |
+| | `pc_screen` | 截图（GDI 或后台 `PrintWindow`）；内存级 `annotate` 返回完整 `marks[]`；支持 `grid` |
+| | `pc_act` | 无障碍 `@ref`、`markId` 或坐标单步操作（含 `scroll`/`triple-click`/`modifiers`） |
+| | `pc_key` | SendInput 组合键（扩展键与 Unicode 安全） |
+| | `pc_snapshot` / `pc_find` / `pc_read` | Windows UIA 无障碍树快照、检索与属性读取 |
+| | `pc_window` / `pc_app` / `pc_display` | 原生 Win32 窗口管理、应用启停与每屏 DPI 布局 |
+| | `pc_wait` / `pc_clipboard` / `pc_notify` | 进程内画面轮询、原生 Unicode 剪贴板、托盘通知 |
+| **Muse 浏览器** | `pc_browser_tabs` | 会话状态、Tab Group 管理（`open`/`adopt_active`/`switch`/`close`/`release`/`take_control`） |
+| | `pc_browser_snapshot` | Shadow DOM / iframe 语义 `@b1..@bN` 快照 + 密码脱敏 + 可选标注截图 |
+| | `pc_browser_act` | 多步浏览器动作（`@bRef` 或坐标、原生 CDP 输入、Sentinel 审批、自动回传快照/截图） |
+| | `pc_browser` | 兼容旧版调用（`title/text/table/links/click/type/shot`），底层已接入常驻会话 |
+| **安全与接管** | `pc_handoff` | 验证码/登录/2FA 人工接管等待与无缝恢复 |
+| | `pc_pause` / `pc_status` | 急停开关（`Ctrl+Alt+Shift+F12`）与全栈健康检查 |
+
+---
+
+## 安装与配置
+
+### 1. 安装到 DSH Profile
 
 ```powershell
 npm i @wobuxcm/dsh-win-tools
-# 源码开发时可以 link 本地目录：
-# "@wobuxcm/dsh-win-tools": "link:<插件源码目录>"
 ```
 
-然后在 profile 的 `package.json` 里把插件加入 `dsh.profile.bundles`：
+在 profile 的 `package.json` 中加入：
 
 ```json
 "dsh": { "profile": { "bundles": ["@wobuxcm/dsh-win-tools"] } }
 ```
 
-开发时用 junction 指向源码目录：
+### 2. 启用 Muse Chrome 扩展（强烈推荐）
+
+1. 在 Chrome 地址栏打开 `chrome://extensions/`，开启右上角 **开发者模式**；
+2. 点击 **加载已解压的扩展程序**，选择本包内的 `extension/` 目录；
+3. 插件启动后会自动在 `%DSH_HOME%\browser-bridge.json` 生成本地端口与 256-bit 随机 Token；
+4. 点击 Chrome 工具栏的 **DSH Muse Browser Bridge** 图标打开侧边栏，粘贴 Token 并点击 **Save & Connect**，即可零配置启用真实 Chrome 后台接管与侧边栏审批。
+
+> 未加载扩展时，所有 `pc_browser_*` 工具会自动无缝回退到本地常驻 Playwright 会话（需 `npm i playwright-core`）。
+
+---
+
+## 环境变量
+
+| 变量 | 默认值 | 说明 |
+|---|---|---|
+| `PC_SENTINEL_MODE` | `gate` | `gate`（弹窗+侧边栏审批）/ `block`（严格硬拒）/ `allow`（仅记日志） |
+| `PC_BROWSER_WS_PORT` | `19222` | Muse Chrome 扩展本地 WebSocket 监听端口（仅 `127.0.0.1`） |
+| `PC_BROWSER_TOKEN` | 自动生成 | 覆盖 `%DSH_HOME%/browser-bridge.json` 中的鉴权 Token |
+| `PC_INDICATOR` | `1` | 设 `0` 关闭顶部状态条 |
+| `PC_INDICATOR_INTERACTIVE` | `1` | 设 `0` 切回纯鼠标穿透只读状态条 |
+
+---
+
+## 测试与打包
 
 ```powershell
-New-Item -ItemType Junction -Path "<profile>\node_modules\@wobuxcm\dsh-win-tools" -Target "<插件源码目录>"
+npm test             # 运行 Win32 原生、坐标系、Set-of-Mark、Sentinel 与 WebSocket 协议自动化测试
+npm pack --dry-run   # 预演发布清单
+npm pack             # 生成 wobuxcm-dsh-win-tools-0.3.0.tgz
 ```
-
-## 环境变量覆盖
-
-`PC_AGENT_BIN`（无障碍二进制）、`PC_CUA_DIR`（cua 库目录）、`PC_BROWSER_JS`（web.js）、`PC_NODE_BIN`（跑 web.js 的 node）。
-
-## 打包
-
-```powershell
-npm pack --dry-run   # 清单预演
-npm pack             # 生成 wobuxcm-dsh-win-tools-<version>.tgz
-```
-
-清单：`index.js`、`lib/`、`bin/`、`LICENSES/`、`THIRD-PARTY-NOTICES.md`、`cordis.patch.yml`、`README.md`、`CHANGELOG.md`、`package.json`。
 
 ## 许可与第三方
 
-- 本插件自身代码（`index.js`、`lib/core.js`、`lib/cua/*`、`bin/web.js`）: **MIT**，见根目录 `LICENSE`（Copyright (c) 2026 cjl15）
-- `bin/agent-desktop-win32-x64.exe`: **Apache-2.0**，来自 [vercel-labs/agent-desktop](https://github.com/vercel-labs/agent-desktop)，**未修改**（与上游 `agent-desktop@1.2.0` 内的同名产物 SHA-256 一致），以独立进程调用；许可证全文见 `LICENSES/Apache-2.0.txt`
-- npm 依赖：`koffi`（MIT）、`pngjs`（MIT）、`playwright-core`（Apache-2.0，可选）
-- 本项目与 Vercel Labs 无隶属或背书关系；不使用其名称作为项目名
-
-完整声明见 `THIRD-PARTY-NOTICES.md`。
-
-## 使用备注
-
-这些是踩过的坑，用之前扫一眼能省不少时间：
-
-- **ref 会过期**：界面一变，旧 `@ref` 会返回 `STALE_REF`，重新 `pc_snapshot` 即可，不要拿旧 ref 重试
-- **windowId 两种写法都行**：`pc_window` 的 `id`（HWND，如 `1575036`）和 `cliId`（`w-1575036`）都能直接传给 `pc_snapshot` / `pc_find`
-- **移动光标的动作要 `headed`**：`hover` / `focus` 默认被严格 headless 策略拒绝（`POLICY_DENIED`），加 `headed: true`；坐标点击走 SendInput，不受影响
-- **坐标是物理像素**：先 `pc_display` 看 `dpi`，200% 缩放（dpi 192）下逻辑坐标要乘 2
-- **`pc_wait` 一次只等一个条件**：`image_changed` 必须给 `rect`，整屏轮询很贵；急停会打断正在等待的调用
-- **`pc_browser` 需要额外依赖**：`npm i playwright-core`，且本机要有 Edge/Chrome；登录态用 `--profile`，复用已开的浏览器用 `--cdp`
-- **急停就是一个文件**：`%DSH_HOME%/cua.stop` 存在即暂停，删掉即恢复；热键 `Ctrl+Alt+Shift+F12` 只是切换它
-- **黑名单**：点击/按键前会用目标点窗口与前台窗口标题匹配支付类关键词，命中直接返回 `BLOCKED_KEYWORD`
-- **`pc_notify` 会阻塞约 4 秒**（气泡展示时长），别在循环里 await
-- **指示灯怎么来的**：插件启动时拉一个独立 PowerShell 进程（`bin/indicator.ps1`），每次写操作只 touch 一下 `%DSH_HOME%/cua.active`，指示灯按这个文件的 mtime 亮灭 —— 零 IPC、零阻塞
-- **日志**：每次调用写一条 JSONL 到 `%DSH_HOME%/win-tools.log`，排查问题先看它
-
-## 限制
-
-- 仅 Windows x64（二进制与 SendInput/GDI 均为 Windows 实现）
-- `pc_browser` 需要 `playwright-core`（可选依赖）与本机 Edge/Chrome
-- `pc_wait` 的 `image_changed` 需要显式 `rect`，整屏轮询开销大
+- 本插件自身代码（`index.js`、`lib/*`、`extension/*`、`bin/web.js`、`bin/indicator.ps1`）：**MIT**
+- `bin/agent-desktop-win32-x64.exe`：**Apache-2.0**，来自 [vercel-labs/agent-desktop](https://github.com/vercel-labs/agent-desktop)（未修改），详见 `THIRD-PARTY-NOTICES.md`。

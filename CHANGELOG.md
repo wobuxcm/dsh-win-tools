@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.3.0
+
+### Codex-Grade Computer Use
+- feat: 新增 `pc_computer` 工具 —— 单次调用执行批量桌面动作（最多 25 步），自动检测画面稳定并回传最新截图附件
+- feat: 统一坐标系支持（`coordSpace: "screenshot" | "normalized" | "physical"` 及 `markId`），模型可直接按所见 PNG 像素或 `0..1000` 坐标操作，插件自动换算 DPI 与多显示器偏移
+- feat: 补齐点模式动作空间：`scroll`（支持水平/垂直滚轮与目标点）、`triple-click`、`middle-click`、`mouse-down` / `mouse-up`、修饰键点击（`modifiers`）、`zoom` 局部放大（带像素网格）
+- feat: `pc_screen` 新增后台无焦点截窗 `captureMode: "background"`（`PrintWindow` + `PW_RENDERFULLCONTENT`）与坐标网格 `grid: true`
+- fix/perf: `annotatedScreen` 改为纯内存 RGBA 绘制（<50ms，移除 PowerShell `System.Drawing` 依赖），并完整返回 `marks[]`（`id -> ref / role / name / center / shotCenter`）映射表
+- perf: `pc_display`、`pc_clipboard` 及 `pc_app` 窗口操作全部迁至原生 `koffi` Win32 API（`EnumDisplayMonitors` / `GetDpiForMonitor` / `CF_UNICODETEXT` / `MoveWindow` / `ShowWindow` / `PostMessageW`）
+
+### Muse-Grade Dual-Channel Browser Agent
+- feat: 新增 `extension/`（**DSH Muse Browser Bridge** Chrome MV3 扩展 + 侧边栏控制面板）与零依赖 RFC 6455 本地认证 WebSocket 桥（`lib/browser/ws-server.js`），实现复用真实 Chrome 登录态、青色 `DSH Agent` 专属 Tab Group 隔离、后台 `chrome.debugger` CDP 操控不抢焦点、拖拽出分组/点击 Take Control 立即断连
+- feat: 新增常驻多标签 Playwright/CDP 会话引擎（`lib/browser/playwright-session.js`）与双通道路由器（`lib/browser/manager.js`）
+- feat: 新增 `pc_browser_tabs`、`pc_browser_snapshot`、`pc_browser_act` 工具 —— 支持穿透 Shadow DOM / 同源 iframe 的 `@b1..@bN` 语义快照、页内密码框/敏感字段脱敏、特权页面硬黑名单、原生级可信输入与自动回传快照/截图
+- perf: 保留 `pc_browser` 完全向后兼容，底层切换为常驻会话复用
+
+### Sentinel Safety & Human-in-the-Loop
+- feat: 新增 `lib/sentinel.js` —— 中英文双语 L2 高危动作识别（窗口标题 + URL + 元素文本）与交互式人工审批门（支持弹窗与 Chrome 侧边栏同步审批，设 `PC_SENTINEL_MODE=block` 可退回严格硬拒绝）
+- feat: 新增 `pc_handoff` 工具，用于验证码、扫码登录、2FA 场景下保持会话挂起等待人工完成
+- feat: 升级 `bin/indicator.ps1` 为不抢焦点的交互式状态微控制台（新增 `Pause/Resume` 与 Handoff `Done` 按钮）
+- test: 新增 `test/win-tools.test.js` 自动化测试套件
+
 ## 0.2.3
 
 - feat: 屏幕活动指示灯 `bin/indicator.ps1` —— 置顶、点击穿透、不抢焦点的小条；AI 操作时显示 "AI is operating this PC"，暂停时变灰，5 秒无动作自动隐藏；设 `PC_INDICATOR=0` 可关闭

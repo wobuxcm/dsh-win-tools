@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DSH Muse Browser Bridge</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0f131a;
+      --card: #171d27;
+      --border: #263042;
+      --text: #e6ecf5;
+      --muted: #8a97ad;
+      --accent: #38bdf8;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --danger: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 14px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei UI", sans-serif;
+      font-size: 13px;
+    }
+    .header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+    .title { font-weight: 700; font-size: 15px; display: flex; align-items: center; gap: 8px; }
+    .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--danger); display: inline-block; }
+    .dot.on { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      margin-bottom: 12px;
+    }
+    .card h3 { margin: 0 0 8px 0; font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+    .row { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+    input {
+      background: #0b0f15;
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 6px;
+      padding: 6px 8px;
+      font-size: 12px;
+      width: 100%;
+    }
+    button {
+      border: 1px solid var(--border);
+      background: #1f2836;
+      color: var(--text);
+      border-radius: 7px;
+      padding: 7px 10px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:hover { background: #293548; }
+    button.primary { background: #0284c7; border-color: #0ea5e9; color: #fff; }
+    button.danger { background: #991b1b; border-color: #ef4444; color: #fff; }
+    button.ok { background: #166534; border-color: #22c55e; color: #fff; }
+    .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .approval {
+      border-color: var(--warn);
+      background: rgba(245, 158, 11, 0.1);
+    }
+    .approval-title { font-weight: 700; color: #fcd34d; margin-bottom: 4px; }
+    .approval-detail { font-size: 12px; color: var(--text); white-space: pre-wrap; margin-bottom: 10px; }
+    .tab-item {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 6px 0; border-bottom: 1px solid var(--border);
+    }
+    .tab-item:last-child { border-bottom: none; }
+    .tab-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+    .log-list { max-height: 220px; overflow-y: auto; font-family: Consolas, monospace; font-size: 11px; }
+    .log-row { padding: 3px 0; border-bottom: 1px solid rgba(255,255,255,0.04); color: var(--muted); }
+    .log-row b { color: var(--accent); }
+    .hint { font-size: 11px; color: var(--muted); line-height: 1.4; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div class="title"><span id="dot" class="dot"></span> DSH Muse Bridge</div>
+    <span id="statusText" class="hint">Disconnected</span>
+  </div>
+
+  <div id="approvalsBox"></div>
+
+  <div class="card">
+    <h3>Operator Controls</h3>
+    <div class="actions">
+      <button id="btnAdopt" class="primary">Adopt Active Tab</button>
+      <button id="btnTakeControl" class="danger">Take Control (Pause)</button>
+      <button id="btnResume" class="ok">Resume AI</button>
+      <button id="btnRefresh">Refresh State</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h3>Controlled Tabs (DSH Agent Group)</h3>
+    <div id="tabsList" class="hint">No tabs controlled yet.</div>
+  </div>
+
+  <div class="card">
+    <h3>Bridge Connection</h3>
+    <div class="row">
+      <input id="port" type="number" placeholder="19222" style="width:90px" />
+      <input id="token" type="password" placeholder="Paste token from %DSH_HOME%/browser-bridge.json" />
+    </div>
+    <button id="btnConnect" class="primary" style="width:100%">Save &amp; Connect</button>
+    <p class="hint" style="margin:8px 0 0">Token is auto-generated in <code>%DSH_HOME%\browser-bridge.json</code>. Drag any tab out of the cyan <b>DSH Agent</b> group to revoke AI access immediately.</p>
+  </div>
+
+  <div class="card">
+    <h3>Live Activity</h3>
+    <div id="logList" class="log-list"></div>
+  </div>
+
+  <script src="sidepanel.js"></script>
+</body>
+</html>

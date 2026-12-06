@@ -1,19 +1,19 @@
 /**
- * dsh-win-tools — one tool surface for Windows desktop control.
+ * dsh-win-tools (v0.3.0) — Codex-grade Windows Computer Use + Muse-grade
+ * Dual-Channel Browser Agent + Sentinel Safety & Human-in-the-Loop Handoff.
  *
- * pc_snapshot / pc_act   -> agent-desktop native CLI (accessibility refs)
- * pc_act(point) / pc_key -> dsh-cua-win lib (SendInput, absolute coordinates)
- * pc_screen / pc_window  -> dsh-cua-win lib (GDI capture, user32 window calls)
- * pc_browser             -> dsh-browser web.js CLI (DOM, no pixels)
- * pc_pause               -> operator switch, toggles %DSH_HOME%/cua.stop
+ * Tool surface (20 pc_* tools):
+ *  - Codex Desktop CUA: pc_computer, pc_screen, pc_act, pc_key, pc_snapshot,
+ *    pc_find, pc_read, pc_window, pc_app, pc_display, pc_wait, pc_clipboard, pc_notify
+ *  - Muse Browser Agent: pc_browser_tabs, pc_browser_snapshot, pc_browser_act, pc_browser
+ *  - Safety & Control: pc_handoff, pc_pause, pc_status
  *
- * apply() never throws: a broken backend degrades to fewer tools.
+ * apply() never throws: a broken backend degrades gracefully.
  */
 import { pathToFileURL, fileURLToPath } from 'node:url'
 import { readFileSync } from 'node:fs'
 import { spawn } from 'node:child_process'
-import { basename } from 'node:path'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 
 import * as core from './lib/core.js'
 
@@ -59,20 +59,50 @@ try { defineTool = await loadDefineTool() } catch (error) { defineToolError = er
 const OUTPUT_SCHEMA = { type: 'object', additionalProperties: true }
 const render = (_a, value) => [{ type: 'text', text: JSON.stringify(value) }]
 
-/**
- * Spawn the on-screen activity indicator once (top of screen, click-through).
- * @returns {() => void} disposer that stops the helper process.
- * @remarks Set PC_INDICATOR=0 to keep the desktop clean. Failures are logged and
- *          ignored: the indicator is a hint, never a dependency.
- */
+function makeImageRenderer(refStore) {
+  return (_a, value) => {
+    const blocks = [{ type: 'text', text: JSON.stringify(value) }]
+    const img = value && value.image
+    if (img) {
+      const ref = refStore.get(img.attachment_id)
+      if (ref) blocks.push({ type: 'image', attachment: ref })
+    }
+    return blocks
+  }
+}
+
+async function maybeAttachImage(result, state, refStore) {
+  if (!result || !result.ok || !state.saveImage) return result
+  const imgPath = result.annotatedPath || result.path
+  if (!imgPath || typeof imgPath !== 'string' || !imgPath.toLowerCase().endsWith('.png')) return result
+  try {
+    const png = readFileSync(imgPath)
+    const refs = await state.saveImage([{ data: new Uint8Array(png), mediaType: 'image/png', name: basename(imgPath) }])
+    const ref = refs && refs[0]
+    if (!ref) return result
+    refStore.set(String(ref.attachmentId), ref)
+    return {
+      ...result,
+      image: {
+        attachment_id: String(ref.attachmentId),
+        media_type: ref.mediaType,
+        bytes: ref.bytes,
+        width: ref.width,
+        height: ref.height,
+        ...(ref.name !== undefined ? { name: ref.name } : {}),
+      },
+    }
+  } catch (error) {
+    return { ...result, imageError: String(error && error.message ? error.message : error) }
+  }
+}
+
 function startIndicator() {
   if (String(process.env.PC_INDICATOR ?? '') === '0') return () => {}
   let child = null
   try {
     const here = dirname(fileURLToPath(import.meta.url))
     const script = join(here, 'bin', 'indicator.ps1')
-    // detached:true makes powershell exit immediately under some hosts; the
-    // Windows start trampoline detaches reliably and survives our own exit.
     child = spawn('cmd.exe', ['/c', 'start', '', '/b', 'powershell.exe', '-NoProfile', '-STA', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', script], {
       stdio: 'ignore',
       windowsHide: true,
@@ -100,7 +130,11 @@ export function apply(ctx) {
   try {
     const state = { saveImage: null }
     const refStore = new Map()
+    const renderWithImage = makeImageRenderer(refStore)
     const stopIndicator = startIndicator()
+    // Start Muse Chrome Extension WebSocket bridge on 127.0.0.1
+    core.startBrowserBridge().catch(() => {})
+
     ctx.inject(['attachments'], (actx) => {
       actx.effect(() => {
         const attachments = actx.get('attachments')
@@ -110,12 +144,148 @@ export function apply(ctx) {
         return () => { state.saveImage = null }
       }, 'win-tools: attachments')
     })
+
     ctx.effect(() => {
       const disposers = []
       const tools = [
+        // ---------------------------------------------------------------- Codex Computer Use
+        defineTool({
+          name: 'pc_computer',
+          description: 'Codex-style Computer Use loop: execute one or a batch of desktop actions (click, double-click, triple-click, right-click, move, mouse-down, mouse-up, drag, scroll, type, key, wait, zoom, screenshot) and automatically return the updated screenshot. Supports screenshot-space coords (default, 1:1 with the shown PNG), normalized 0..1000 coords, physical coords, or markId from annotated screenshots.',
+          parameters: {
+            actions: {
+              type: 'array',
+              description: 'Ordered list of actions to run in one round-trip (max 25). Each item has { action, x, y, markId, text, keys, direction, amount, dx, dy, from, to, modifiers, clear, enter, ms, rect, grid }.',
+              items: { type: 'object', additionalProperties: true },
+            },
+            action: { type: 'string', description: 'Single-action shorthand when actions[] is omitted.' },
+            x: { type: 'number', description: 'Target x in coordSpace.' },
+            y: { type: 'number', description: 'Target y in coordSpace.' },
+            markId: { type: 'integer', description: 'Numbered mark ID from the latest pc_screen(annotate:true).' },
+            text: { type: 'string', description: 'Text for type action.' },
+            keys: { type: 'string', description: 'Key combo for key action (e.g. "ctrl+s", "enter").' },
+            direction: { type: 'string', description: 'Scroll direction: up|down|left|right.' },
+            amount: { type: 'integer', description: 'Scroll units (default 3).' },
+            dx: { type: 'integer', description: 'Horizontal scroll delta.' },
+            dy: { type: 'integer', description: 'Vertical scroll delta (>0 down, <0 up).' },
+            from: { type: 'array', items: { type: 'number' }, description: 'Drag start [x,y].' },
+            to: { type: 'array', items: { type: 'number' }, description: 'Drag end [x,y].' },
+            modifiers: { type: 'array', items: { type: 'string' }, description: 'Modifier keys held during click, e.g. ["ctrl"].' },
+            clear: { type: 'boolean', description: 'Clear input (ctrl+a, backspace) before typing.' },
+            enter: { type: 'boolean', description: 'Press Enter after typing.' },
+            rect: { type: 'array', items: { type: 'number' }, description: 'Region [x,y,w,h] for zoom or capture.' },
+            coordSpace: { type: 'string', enum: ['screenshot', 'normalized', 'physical'], description: 'Coordinate system (default "screenshot" when a shot exists).' },
+            screenshotId: { type: 'string', description: 'Optional screenshotId to map coordinates against.' },
+            targetWindow: { type: 'string', description: 'Optional window title or hwnd to focus/capture.' },
+            captureMode: { type: 'string', enum: ['auto', 'background', 'foreground'], description: 'Capture mode for returned screenshot.' },
+            returnScreen: { type: 'boolean', description: 'Return a fresh screenshot after actions (default true).' },
+            annotate: { type: 'boolean', description: 'Annotate returned screenshot with Set-of-Mark boxes + marks[] table.' },
+            grid: { type: 'boolean', description: 'Overlay pixel coordinate grid on returned screenshot.' },
+            scale: { type: 'integer', description: 'Longest edge of returned PNG (default 1600).' },
+            settleMs: { type: 'integer', description: 'Settle wait after actions before screenshot (default 250).' },
+          },
+          output: { schema: OUTPUT_SCHEMA, render: renderWithImage },
+          async execute(args) {
+            const res = await core.computer(args)
+            return maybeAttachImage(res, state, refStore)
+          },
+        }),
+
+        // ---------------------------------------------------------------- Muse Browser Agent
+        defineTool({
+          name: 'pc_browser_tabs',
+          description: 'Muse-style browser session & tab manager. Uses the connected Chrome MV3 extension (reusing real logged-in Chrome inside a dedicated "DSH Agent" Tab Group with background CDP) or seamlessly falls back to a persistent local Chromium session. Actions: status, list, open, switch, close, adopt_active, release, take_control, resume_control, close_session.',
+          parameters: {
+            action: { type: 'string', required: true, enum: ['status', 'list', 'open', 'switch', 'close', 'adopt_active', 'release', 'take_control', 'resume_control', 'close_session'] },
+            channel: { type: 'string', enum: ['auto', 'extension', 'playwright'], description: 'auto prefers connected Chrome extension.' },
+            tabId: { type: 'string', description: 'Target tab id (number or pw-* string).' },
+            url: { type: 'string', description: 'URL for action=open.' },
+            active: { type: 'boolean', description: 'Whether to visually focus the tab in Chrome (default false for background Muse mode).' },
+            cdp: { type: 'string', description: 'Optional CDP endpoint for playwright channel.' },
+            profile: { type: 'string', description: 'Optional persistent profile directory.' },
+            headful: { type: 'boolean', description: 'Show browser window for playwright channel (default true).' },
+          },
+          output: { schema: OUTPUT_SCHEMA, render },
+          async execute(args) { return core.browserTabs(args) },
+        }),
+
+        defineTool({
+          name: 'pc_browser_snapshot',
+          description: 'Muse-style browser page snapshot: pierces Shadow DOM & same-origin iframes, strips password/payment field values for privacy, and returns compact interactive @b1..@bN element refs (role, name, value, rect, center) plus optional annotated tab screenshot without stealing focus.',
+          parameters: {
+            channel: { type: 'string', enum: ['auto', 'extension', 'playwright'] },
+            tabId: { type: 'string', description: 'Target tab id (defaults to active controlled tab).' },
+            maxItems: { type: 'integer', description: 'Maximum interactive elements to return (default 120).' },
+            includeText: { type: 'boolean', description: 'Include readable innerText preview (default true).' },
+            maxTextChars: { type: 'integer', description: 'Max preview chars (default 2500).' },
+            screenshot: { type: 'boolean', description: 'Attach a PNG screenshot of the tab.' },
+            annotate: { type: 'boolean', description: 'Draw numbered Set-of-Mark boxes onto the tab screenshot and return marks[].' },
+            fullPage: { type: 'boolean', description: 'Full-page screenshot (playwright channel).' },
+          },
+          output: { schema: OUTPUT_SCHEMA, render: renderWithImage },
+          async execute(args) {
+            const res = await core.browserSnapshot(args)
+            return maybeAttachImage(res, state, refStore)
+          },
+        }),
+
+        defineTool({
+          name: 'pc_browser_act',
+          description: 'Muse-style multi-step browser actions using @bRef from pc_browser_snapshot (or viewport x/y) with trusted native CDP/Playwright input events (works in background tabs without stealing keyboard/mouse). Enforces Sentinel L2 approval for payments/checkouts/destructive commits and returns the refreshed page snapshot (and optional screenshot).',
+          parameters: {
+            actions: {
+              type: 'array',
+              description: 'Batch of actions (max 20): navigate/goto/back/forward/reload, click, double-click, right-click, hover, type, fill, select, press, scroll, wait.',
+              items: { type: 'object', additionalProperties: true },
+            },
+            action: { type: 'string', description: 'Single-action shorthand.' },
+            ref: { type: 'string', description: '@bN ref from pc_browser_snapshot.' },
+            selector: { type: 'string', description: 'Optional CSS selector fallback.' },
+            x: { type: 'number', description: 'Viewport x coordinate.' },
+            y: { type: 'number', description: 'Viewport y coordinate.' },
+            url: { type: 'string', description: 'URL for navigate/goto.' },
+            text: { type: 'string', description: 'Text for type/fill/wait.' },
+            value: { type: 'string', description: 'Option value or label for select.' },
+            keys: { type: 'string', description: 'Key combo for press (e.g. "Enter", "Control+A").' },
+            clear: { type: 'boolean', description: 'Clear input before typing.' },
+            enter: { type: 'boolean', description: 'Press Enter after typing.' },
+            direction: { type: 'string', enum: ['up', 'down', 'left', 'right'] },
+            dx: { type: 'number' },
+            dy: { type: 'number' },
+            ms: { type: 'integer', description: 'Wait duration in ms.' },
+            channel: { type: 'string', enum: ['auto', 'extension', 'playwright'] },
+            tabId: { type: 'string' },
+            returnSnapshot: { type: 'boolean', description: 'Return updated @bRef snapshot after acting (default true).' },
+            returnScreen: { type: 'boolean', description: 'Attach updated tab screenshot.' },
+            annotate: { type: 'boolean', description: 'Annotate returned screenshot with Set-of-Mark boxes.' },
+          },
+          output: { schema: OUTPUT_SCHEMA, render: renderWithImage },
+          async execute(args) {
+            const res = await core.browserAct(args)
+            return maybeAttachImage(res, state, refStore)
+          },
+        }),
+
+        // ---------------------------------------------------------------- Human-in-the-Loop Handoff
+        defineTool({
+          name: 'pc_handoff',
+          description: 'Pause and hand control to the human operator (for CAPTCHAs, 2FA, QR code login, or manual review) while keeping all desktop windows and browser tabs open. Blocks until the human clicks Resume (or wait=false to return immediately).',
+          parameters: {
+            action: { type: 'string', enum: ['request', 'status', 'resume', 'clear'], description: 'Default: request.' },
+            reason: { type: 'string', description: 'Why human help is needed (e.g. "Scan WeChat QR code to log in").' },
+            instructions: { type: 'string', description: 'Clear instructions shown to the operator.' },
+            wait: { type: 'boolean', description: 'Wait until operator resumes (default true).' },
+            timeoutMs: { type: 'integer', description: 'Wait ceiling (default 300000).' },
+          },
+          timeoutMs: 1800000,
+          output: { schema: OUTPUT_SCHEMA, render },
+          async execute(args) { return core.handoff(args) },
+        }),
+
+        // ---------------------------------------------------------------- Existing 15 tools (upgraded, 100% backwards-compatible)
         defineTool({
           name: 'pc_display',
-          description: 'Report the display layout: per-monitor bounds in physical pixels, primary flag, and system DPI scale.',
+          description: 'Report the display layout natively via Win32 EnumDisplayMonitors: per-monitor physical bounds, work area, primary flag, and per-monitor DPI scale.',
           parameters: {},
           output: { schema: OUTPUT_SCHEMA, render },
           async execute() { return core.display() },
@@ -123,7 +293,7 @@ export function apply(ctx) {
 
         defineTool({
           name: 'pc_status',
-          description: 'Show the agent-desktop adapter health, platform info, permission state and CLI version (same payload as the old desktop_status).',
+          description: 'Show full plugin health: agent-desktop CLI status, Win32 native readiness, Sentinel mode, pause/handoff state, and Muse Chrome extension / Playwright browser status.',
           parameters: {},
           output: { schema: OUTPUT_SCHEMA, render },
           async execute() { return core.status() },
@@ -131,7 +301,7 @@ export function apply(ctx) {
 
         defineTool({
           name: 'pc_clipboard',
-          description: 'Read or write the Windows text clipboard (PowerShell Get-Clipboard/Set-Clipboard).',
+          description: 'Read or write the Windows text clipboard natively via Win32 Unicode API (instant, CJK/emoji safe).',
           parameters: {
             mode: { type: 'string', required: true, enum: ['get', 'set'] },
             text: { type: 'string', description: 'Text to write when mode=set.' },
@@ -153,9 +323,9 @@ export function apply(ctx) {
 
         defineTool({
           name: 'pc_pause',
-          description: 'Operator switch for desktop control. pause creates %DSH_HOME%/cua.stop and every write action (pc_act, pc_key, pc_window focus) is refused until resume. status reports the current state. The global hotkey Ctrl+Alt+Shift+F12 toggles the same file.',
+          description: 'Operator switch for desktop & browser control. pause creates %DSH_HOME%/cua.stop and every write action is refused until resume. status reports the current state. Global hotkey Ctrl+Alt+Shift+F12 toggles the same file.',
           parameters: {
-            action: { type: 'string', required: true, enum: ['pause', 'resume', 'status'], description: 'pause | resume | status' },
+            action: { type: 'string', required: true, enum: ['pause', 'resume', 'status'] },
           },
           output: { schema: OUTPUT_SCHEMA, render },
           async execute(args) {
@@ -166,10 +336,10 @@ export function apply(ctx) {
 
         defineTool({
           name: 'pc_snapshot',
-          description: 'Read the Windows accessibility tree and return @ref ids for pc_act. Prefer this over screenshots for standard apps: no pixels, no OCR, stable refs. Use --surface for menus/taskbar/start-menu when the window tree is empty.',
+          description: 'Read the Windows accessibility tree and return @ref ids for pc_act. Prefer this over screenshots for standard native apps.',
           parameters: {
             app: { type: 'string', description: 'Filter to an application by name.' },
-            windowId: { type: 'string', description: 'Scope to one window: pass the hwnd from pc_window (e.g. "1575036") or the CLI form ("w-1575036").' },
+            windowId: { type: 'string', description: 'Scope to one window: hwnd from pc_window or "w-<hwnd>".' },
             surface: { type: 'string', description: 'window | focused | menu | taskbar | start-menu | system-tray | action-center ...' },
             root: { type: 'string', description: 'Start traversal from this @ref.' },
             maxDepth: { type: 'integer', description: 'Tree depth ceiling (default 10).' },
@@ -186,34 +356,42 @@ export function apply(ctx) {
 
         defineTool({
           name: 'pc_act',
-          description: 'Act on a snapshot @ref (accessibility action: click, double-click, right-click, type, set-value, clear, press, focus, select, toggle, check, uncheck, expand, collapse, scroll, scroll-to, hover) or on physical coordinates when only x/y are given (SendInput, works on self-drawn windows). Ref actions need no focus; point actions need the target window in front (pc_window focus).',
+          description: 'Act on a snapshot @ref (accessibility action), a Set-of-Mark markId, or screen coordinates (click, double-click, triple-click, right-click, move, mouse-down, mouse-up, drag, scroll, type). Supports coordSpace="screenshot"|"normalized"|"physical".',
           parameters: {
-            action: { type: 'string', required: true, description: 'Ref action verb, or click/double-click/right-click/move/drag/type for coordinates.' },
+            action: { type: 'string', required: true, description: 'Ref or point action verb.' },
             ref: { type: 'string', description: 'Qualified @ref from pc_snapshot.' },
-            x: { type: 'number', description: 'Physical screen x (point mode).' },
-            y: { type: 'number', description: 'Physical screen y (point mode).' },
-            button: { type: 'string', enum: ['left', 'right', 'middle'], description: 'Point-mode mouse button.' },
+            markId: { type: 'integer', description: 'Numbered markId from pc_screen(annotate:true).' },
+            x: { type: 'number', description: 'Screen or screenshot x coordinate.' },
+            y: { type: 'number', description: 'Screen or screenshot y coordinate.' },
+            coordSpace: { type: 'string', enum: ['physical', 'screenshot', 'normalized'], description: 'Coordinate space for x/y (default physical for backwards compatibility; use screenshot or normalized with pc_screen/pc_computer).' },
+            screenshotId: { type: 'string', description: 'Optional screenshotId for coordSpace mapping.' },
+            button: { type: 'string', enum: ['left', 'right', 'middle'] },
+            modifiers: { type: 'array', items: { type: 'string' }, description: 'Modifier keys held during point click.' },
             text: { type: 'string', description: 'Text for type / set-value.' },
-            keys: { type: 'string', description: 'Key combo for press, e.g. "ctrl+s".' },
+            keys: { type: 'string', description: 'Key combo for press.' },
             direction: { type: 'string', description: 'scroll direction: up|down|left|right.' },
             amount: { type: 'integer', description: 'scroll units (default 3).' },
+            dx: { type: 'integer' },
+            dy: { type: 'integer' },
             from: { type: 'array', items: { type: 'number' }, description: 'Drag start [x,y].' },
             to: { type: 'array', items: { type: 'number' }, description: 'Drag end [x,y].' },
             durationMs: { type: 'integer', description: 'Drag duration (default 300).' },
-            headed: { type: 'boolean', description: 'Prefer physical delivery for a ref action. Required for cursor-moving verbs such as hover/focus — the default headless policy rejects them with POLICY_DENIED.' },
+            headed: { type: 'boolean', description: 'Prefer physical delivery for a ref action.' },
             timeoutMs: { type: 'integer', description: 'Action deadline.' },
           },
           output: { schema: OUTPUT_SCHEMA, render },
           async execute(args) {
             if (args.ref || args.action === 'press') return core.actByRef(args)
-            if (args.x === undefined || args.y === undefined) return { ok: false, code: 'BAD_ARGS', message: 'provide ref, or x/y for point mode' }
-            return core.actByPoint(args)
+            if (args.markId !== undefined || (args.x !== undefined && args.y !== undefined) || ['scroll', 'drag', 'type'].includes(String(args.action || ''))) {
+              return core.actByPoint(args)
+            }
+            return { ok: false, code: 'BAD_ARGS', message: 'provide ref, markId, or x/y for point mode' }
           },
         }),
 
         defineTool({
           name: 'pc_key',
-          description: 'Press a key combo through SendInput (layout-independent), e.g. "enter", "ctrl+shift+tab", "win". Refused while paused.',
+          description: 'Press a key combo through SendInput (layout-independent, extended-key aware), e.g. "enter", "ctrl+shift+tab", "win".',
           parameters: {
             keys: { type: 'string', required: true, description: 'Combo like "ctrl+s".' },
             times: { type: 'integer', description: 'Repeat count (1..20).' },
@@ -224,65 +402,38 @@ export function apply(ctx) {
 
         defineTool({
           name: 'pc_screen',
-          description: 'Capture a pixel screenshot (GDI, DPI-aware) and save it to a PNG path. Returns the path so the caller can read the image when vision is needed. No annotation is drawn.',
+          description: 'Capture a screenshot (GDI BitBlt or background PrintWindow without stealing focus), save PNG, and attach it to the response. annotate:true draws fast in-memory Set-of-Mark boxes and returns the full marks[] index map; grid:true overlays pixel coordinates.',
           parameters: {
             target: { type: 'string', enum: ['screen', 'window', 'rect'], description: 'Capture target (default screen).' },
             window: { type: 'string', description: 'Window title substring or hwnd (target=window).' },
             rect: { type: 'array', items: { type: 'integer' }, description: '[x,y,w,h] physical pixels (target=rect).' },
+            captureMode: { type: 'string', enum: ['auto', 'background', 'foreground'], description: 'background uses PrintWindow(PW_RENDERFULLCONTENT) without stealing focus.' },
+            bringToFront: { type: 'boolean', description: 'Bring target window to front (default true unless captureMode=background).' },
             scale: { type: 'integer', description: 'Longest edge of the saved PNG (default 1600).' },
             out: { type: 'string', description: 'Absolute output path.' },
-            annotate: { type: 'boolean', description: 'Draw accessibility bounding boxes and index labels onto the image (adds one UIA snapshot, ~3 s).' },
+            annotate: { type: 'boolean', description: 'Draw in-memory Set-of-Mark boxes + return marks[] table.' },
+            maxMarks: { type: 'integer', description: 'Maximum annotated boxes (default 80).' },
+            grid: { type: 'boolean', description: 'Overlay a coordinate grid onto the PNG.' },
+            gridStep: { type: 'integer', description: 'Grid spacing in pixels (default 100).' },
           },
-          output: {
-            schema: OUTPUT_SCHEMA,
-            render: (_a, value) => {
-              const blocks = [{ type: 'text', text: JSON.stringify(value) }]
-              const img = value && value.image
-              if (img) {
-                const ref = refStore.get(img.attachment_id)
-                if (ref) blocks.push({ type: 'image', attachment: ref })
-              }
-              return blocks
-            },
-          },
+          output: { schema: OUTPUT_SCHEMA, render: renderWithImage },
           async execute(args) {
             const shot = args.annotate ? await core.annotatedScreen(args) : await core.screenshot(args)
-            if (!shot || !shot.ok || !state.saveImage) return shot
-            try {
-              const imgPath = shot.annotatedPath || shot.path
-              const png = readFileSync(imgPath)
-              const refs = await state.saveImage([{ data: new Uint8Array(png), mediaType: 'image/png', name: basename(imgPath) }])
-              const ref = refs && refs[0]
-              if (!ref) return shot
-              refStore.set(String(ref.attachmentId), ref)
-              return {
-                ...shot,
-                image: {
-                  attachment_id: String(ref.attachmentId),
-                  media_type: ref.mediaType,
-                  bytes: ref.bytes,
-                  width: ref.width,
-                  height: ref.height,
-                  ...(ref.name !== undefined ? { name: ref.name } : {}),
-                },
-              }
-            } catch (error) {
-              return { ...shot, imageError: String(error && error.message ? error.message : error) }
-            }
+            return maybeAttachImage(shot, state, refStore)
           },
         }),
 
         defineTool({
           name: 'pc_find',
-          description: 'Search the accessibility tree by role/name/value/text without a full snapshot. Cheaper than pc_snapshot when you already know what you are looking for; returns candidate elements with @ref ids.',
+          description: 'Search the Windows accessibility tree by role/name/value/text without a full snapshot.',
           parameters: {
-            app: { type: 'string', description: 'Filter to an application by name.' },
-            windowId: { type: 'string', description: 'Scope to one window: hwnd from pc_window ("1575036") or CLI form ("w-1575036").' },
-            role: { type: 'string', description: 'Accessibility role: button, textfield, checkbox, listitem, menuitem ...' },
-            name: { type: 'string', description: 'Accessible name or label.' },
-            value: { type: 'string', description: 'Current value.' },
-            text: { type: 'string', description: 'Text in name, value, title or description.' },
-            timeoutMs: { type: 'integer', description: 'Search deadline (default 15000).' },
+            app: { type: 'string' },
+            windowId: { type: 'string' },
+            role: { type: 'string' },
+            name: { type: 'string' },
+            value: { type: 'string' },
+            text: { type: 'string' },
+            timeoutMs: { type: 'integer' },
           },
           output: { schema: OUTPUT_SCHEMA, render },
           async execute(args) { return core.findElements(args) },
@@ -290,11 +441,11 @@ export function apply(ctx) {
 
         defineTool({
           name: 'pc_read',
-          description: 'Read one property (text, value, title, bounds, role, states) or one state (visible, enabled, checked, focused, expanded, selected) of an element by @ref. Read-only and much cheaper than re-snapshotting.',
+          description: 'Read one property or state of an accessibility element by @ref.',
           parameters: {
-            what: { type: 'string', required: true, description: 'Property or state name.' },
-            ref: { type: 'string', required: true, description: 'Qualified @ref from pc_snapshot or pc_find.' },
-            timeoutMs: { type: 'integer', description: 'Deadline (default 8000).' },
+            what: { type: 'string', required: true },
+            ref: { type: 'string', required: true },
+            timeoutMs: { type: 'integer' },
           },
           output: { schema: OUTPUT_SCHEMA, render },
           async execute(args) { return core.readElement(args) },
@@ -302,11 +453,11 @@ export function apply(ctx) {
 
         defineTool({
           name: 'pc_window',
-          description: 'List visible titled windows or bring one to the foreground. Window ids come from this list.',
+          description: 'List visible titled windows or bring one to the foreground.',
           parameters: {
-            action: { type: 'string', required: true, enum: ['list', 'focus'], description: 'list | focus' },
-            app: { type: 'string', description: 'list: filter by process/app name substring.' },
-            target: { type: 'string', description: 'focus: decimal hwnd or title substring.' },
+            action: { type: 'string', required: true, enum: ['list', 'focus'] },
+            app: { type: 'string' },
+            target: { type: 'string' },
           },
           output: { schema: OUTPUT_SCHEMA, render },
           async execute(args) {
@@ -317,34 +468,57 @@ export function apply(ctx) {
 
         defineTool({
           name: 'pc_browser',
-          description: 'Browser DOM operations through dsh-browser (no screenshots): title, text, table (rows of a CSS selector pointing at <tr>), links, click, type, shot. Use --profile for persistent logins, --cdp to attach to a running browser.',
+          description: 'Backwards-compatible browser DOM helper (title, text, table, links, click, type, shot), now powered by the persistent Muse BrowserManager (no cold browser relaunch on every call). For full multi-step workflows prefer pc_browser_tabs + pc_browser_snapshot + pc_browser_act.',
           parameters: {
-            op: { type: 'string', required: true, enum: ['title', 'text', 'table', 'links', 'click', 'type', 'shot'], description: 'Operation.' },
-            url: { type: 'string', required: true, description: 'Target URL.' },
-            arg: { type: 'string', description: 'Selector (table/click/type), max chars (text), max links (links), or output png (shot).' },
-            text: { type: 'string', description: 'Text for op=type (appended after the selector).' },
-            profile: { type: 'string', description: 'Persistent profile directory.' },
-            cdp: { type: 'string', description: 'CDP endpoint of a running browser.' },
-            headful: { type: 'boolean', description: 'Show the browser window.' },
-            wait: { type: 'integer', description: 'Extra settle time in ms.' },
-            timeoutMs: { type: 'integer', description: 'Overall deadline.' },
+            op: { type: 'string', required: true, enum: ['title', 'text', 'table', 'links', 'click', 'type', 'shot'] },
+            url: { type: 'string', required: true },
+            arg: { type: 'string' },
+            text: { type: 'string' },
+            profile: { type: 'string' },
+            cdp: { type: 'string' },
+            headful: { type: 'boolean' },
+            wait: { type: 'integer' },
+            timeoutMs: { type: 'integer' },
+            channel: { type: 'string', enum: ['auto', 'extension', 'playwright'] },
+            legacyCli: { type: 'boolean', description: 'Force legacy one-shot bin/web.js CLI.' },
           },
-          output: { schema: OUTPUT_SCHEMA, render },
-          async execute(args) { return core.browser(args) },
+          output: { schema: OUTPUT_SCHEMA, render: renderWithImage },
+          async execute(args) {
+            const res = await core.browser(args)
+            return maybeAttachImage(res, state, refStore)
+          },
         }),
+
         defineTool({
           name: 'pc_wait',
-          description: 'Poll a screen condition in-process (no model round-trips) and optionally act once it matches: window_title_contains {pattern}, pixel_matches {x,y,color,tolerance}, region_ratio {rect,color,tolerance,minRatio}. Refused while paused.',
+          description: 'Poll a screen condition in-process (window_title_contains, pixel_matches, region_ratio, image_changed) and optionally act once matched.',
           parameters: {
-            condition: { type: 'object', additionalProperties: false, required: true, description: 'One condition object.', properties: {
-              window_title_contains: { type: 'object', additionalProperties: false, properties: { pattern: { type: 'string', required: true } } },
-              pixel_matches: { type: 'object', additionalProperties: false, properties: { x: { type: 'number', required: true }, y: { type: 'number', required: true }, color: { type: 'string', required: true, description: "#rrggbb" }, tolerance: { type: 'integer' } } },
-              region_ratio: { type: 'object', additionalProperties: false, properties: { rect: { type: 'array', items: { type: 'integer' }, required: true }, color: { type: 'string', required: true }, tolerance: { type: 'integer' }, minRatio: { type: 'number' } } },
-              image_changed: { type: 'object', additionalProperties: false, properties: { rect: { type: 'array', items: { type: 'integer' }, required: true }, tolerance: { type: 'integer' }, minChangeRatio: { type: 'number' } } },
-            } },
-            action: { type: 'object', additionalProperties: false, description: 'Optional action executed on match.', properties: { type: { type: 'string', enum: ['click', 'double_click', 'move', 'type_text', 'key_press'] }, x: { type: 'number' }, y: { type: 'number' }, button: { type: 'string', enum: ['left', 'right', 'middle'] }, text: { type: 'string' }, keys: { type: 'string' }, times: { type: 'integer' } } },
-            timeoutMs: { type: 'integer', description: 'Wait ceiling (default 30000, max 600000).' },
-            pollMs: { type: 'integer', description: 'Poll interval (default 120).' },
+            condition: {
+              type: 'object',
+              additionalProperties: false,
+              required: true,
+              properties: {
+                window_title_contains: { type: 'object', additionalProperties: false, properties: { pattern: { type: 'string', required: true } } },
+                pixel_matches: { type: 'object', additionalProperties: false, properties: { x: { type: 'number', required: true }, y: { type: 'number', required: true }, color: { type: 'string', required: true }, tolerance: { type: 'integer' } } },
+                region_ratio: { type: 'object', additionalProperties: false, properties: { rect: { type: 'array', items: { type: 'integer' }, required: true }, color: { type: 'string', required: true }, tolerance: { type: 'integer' }, minRatio: { type: 'number' } } },
+                image_changed: { type: 'object', additionalProperties: false, properties: { rect: { type: 'array', items: { type: 'integer' }, required: true }, tolerance: { type: 'integer' }, minChangeRatio: { type: 'number' } } },
+              },
+            },
+            action: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                type: { type: 'string', enum: ['click', 'double_click', 'move', 'type_text', 'key_press'] },
+                x: { type: 'number' },
+                y: { type: 'number' },
+                button: { type: 'string', enum: ['left', 'right', 'middle'] },
+                text: { type: 'string' },
+                keys: { type: 'string' },
+                times: { type: 'integer' },
+              },
+            },
+            timeoutMs: { type: 'integer' },
+            pollMs: { type: 'integer' },
           },
           timeoutMs: 600000,
           output: { schema: OUTPUT_SCHEMA, render },
@@ -353,22 +527,23 @@ export function apply(ctx) {
 
         defineTool({
           name: 'pc_app',
-          description: 'List, launch, close, resize, minimize, maximize or restore applications. Launch/close use PowerShell Start-Process/Stop-Process; window verbs use ShowWindow/MoveWindow on a target window title or hwnd.',
+          description: 'List, launch, close, resize, minimize, maximize or restore applications (window verbs execute natively via Win32 MoveWindow/ShowWindow/WM_CLOSE).',
           parameters: {
             action: { type: 'string', required: true, enum: ['list', 'launch', 'close', 'resize', 'minimize', 'maximize', 'restore'] },
-            app: { type: 'string', description: 'Executable path/name for launch or close.' },
-            args: { type: 'array', items: { type: 'string' }, description: 'Launch arguments.' },
-            target: { type: 'string', description: 'Window title substring or hwnd for close/resize/minimize/maximize/restore.' },
-            width: { type: 'integer', description: 'Resize width.' },
-            height: { type: 'integer', description: 'Resize height.' },
-            x: { type: 'integer', description: 'Optional target left edge for resize (tile two windows side by side).' },
-            y: { type: 'integer', description: 'Optional target top edge for resize.' },
-            activate: { type: 'boolean', description: 'Wait for the launched window (default true).' },
+            app: { type: 'string' },
+            args: { type: 'array', items: { type: 'string' } },
+            target: { type: 'string' },
+            width: { type: 'integer' },
+            height: { type: 'integer' },
+            x: { type: 'integer' },
+            y: { type: 'integer' },
+            activate: { type: 'boolean' },
           },
           output: { schema: OUTPUT_SCHEMA, render },
           async execute(args) { return core.appControl(args) },
         }),
       ]
+
       for (const tool of tools) {
         try {
           disposers.push(ctx.tools.register(tool))
@@ -379,6 +554,7 @@ export function apply(ctx) {
       return () => {
         for (const d of disposers) { try { d() } catch {} }
         try { stopIndicator() } catch {}
+        core.dispose().catch(() => {})
       }
     }, 'win-tools: tools')
   } catch (error) {

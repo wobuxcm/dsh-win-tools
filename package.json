@@ -1,17 +1,21 @@
 {
   "name": "@wobuxcm/dsh-win-tools",
-  "version": "0.2.3",
-  "description": "Self-contained Windows desktop-control plugin for DeepSeek Harness: accessibility refs, SendInput pixel actions, GDI screenshots, browser DOM, clipboard, notifications, in-process waits and an operator pause switch.",
+  "version": "0.3.0",
+  "description": "Self-contained Windows Codex-grade Computer Use + Muse-grade Dual-Channel Browser Agent plugin for DeepSeek Harness: batch desktop actions with unified screenshot coordinates, background PrintWindow capture, in-memory Set-of-Mark, Chrome MV3 Tab Group CDP extension, persistent Playwright sessions, and Sentinel approval/handoff.",
   "type": "module",
   "main": "./index.js",
   "exports": {
     ".": "./index.js",
     "./package.json": "./package.json"
   },
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
   "files": [
     "index.js",
     "lib/",
     "bin/",
+    "extension/",
     "LICENSES/",
     "THIRD-PARTY-NOTICES.md",
     "cordis.patch.yml",
@@ -49,6 +53,10 @@
     "deepseek-harness",
     "windows",
     "computer-use",
+    "codex",
+    "muse",
+    "chrome-extension",
+    "cdp",
     "accessibility",
     "sendinput",
     "automation"
