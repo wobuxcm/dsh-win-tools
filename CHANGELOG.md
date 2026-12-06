@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.1
+
+- feat: `pc_computer` 新增 `stopOnWindowChange`（指定 `targetWindow` 时默认开启），批量动作中途前台窗口意外切换时立即中止剩余步骤（`FOREGROUND_WINDOW_CHANGED`），并在文档中明确批量操作的 **Fail-Fast（遇错即停）** 语义
+- security: `pc_browser_tabs` 新增 `rotate_token` 一键轮换并立即吊销旧 WebSocket Token；新增 `PC_BROWSER_EPHEMERAL_TOKEN=1` 每次启动生成临时 Token；写入 `browser-bridge.json` 时自动通过 Windows `icacls` 限制为仅当前用户读写
+- docs: README 优先提供 GitHub Release `.tgz` 一键安装配置，避免与未同步的 npm 旧版混淆
+- test: 补充 `stopOnWindowChange` 与 `rotateToken` 自动化单元测试
+
 ## 0.3.0
 
 ### Codex-Grade Computer Use

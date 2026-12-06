@@ -1,6 +1,6 @@
 {
   "name": "@wobuxcm/dsh-win-tools",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Self-contained Windows Codex-grade Computer Use + Muse-grade Dual-Channel Browser Agent plugin for DeepSeek Harness: batch desktop actions with unified screenshot coordinates, background PrintWindow capture, in-memory Set-of-Mark, Chrome MV3 Tab Group CDP extension, persistent Playwright sessions, and Sentinel approval/handoff.",
   "type": "module",
   "main": "./index.js",

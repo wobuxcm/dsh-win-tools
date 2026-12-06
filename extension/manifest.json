@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "DSH Muse Browser Bridge",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Connects your logged-in Chrome browser to @wobuxcm/dsh-win-tools using a dedicated DSH Agent Tab Group, background CDP control, privacy stripping, and instant user takeover.",
   "permissions": [
     "debugger",

@@ -1,11 +1,11 @@
 # @wobuxcm/dsh-win-tools
 
-Windows 桌面控制 + 浏览器智能体插件（DeepSeek Harness 宿主插件，v0.3.0）。融合 **Codex Computer Use** 级桌面闭环与 **Meta Muse** 级双通道浏览器控制，自带全部核心运行时。
+Windows 桌面控制 + 浏览器智能体插件（DeepSeek Harness 宿主插件，v0.3.1）。融合 **Codex Computer Use** 级桌面闭环与 **Meta Muse** 级双通道浏览器控制，自带全部核心运行时。
 
-## 核心能力（v0.3.0 升级）
+## 核心能力（v0.3.x 升级）
 
 - **Codex 级桌面闭环 (`pc_computer`)**：
-  - 单次调用执行批量动作序列（`click` / `double-click` / `triple-click` / `right-click` / `move` / `mouse-down` / `mouse-up` / `drag` / `scroll` / `type` / `key` / `wait` / `zoom`），动作间自动检查急停，结束后等待画面稳定并**自动附带最新截图**。
+  - 单次调用执行批量动作序列（`click` / `double-click` / `triple-click` / `right-click` / `move` / `mouse-down` / `mouse-up` / `drag` / `scroll` / `type` / `key` / `wait` / `zoom`），**严格遇错即停（Fail-Fast）**：任意一步触发急停、Sentinel 拦截、`markId` 失效或参数错误都会立即中止剩余步骤并返回已执行结果与失败索引；支持 `stopOnWindowChange`（指定 `targetWindow` 时默认开启），前台窗口意外切换时立即中止后续按键/打字，防止误操作其他窗口。
   - **统一坐标系**：默认直接使用模型所见 PNG 的像素坐标（`coordSpace: "screenshot"`）或归一化 `0..1000` 坐标（`coordSpace: "normalized"`），自动换算 DPI 与多显示器偏移，告别手工乘缩放系数。
   - **高速内存 Set-of-Mark 与后台截图**：`pc_screen(annotate: true)` 改为纯内存绘制（<50ms，告别 PowerShell）并返回完整的 `marks[]`（编号 → `@ref` + 中心点）；`captureMode: "background"` 通过 `PrintWindow(PW_RENDERFULLCONTENT)` 后台截窗不抢焦点；支持 `grid: true` 与 `zoom` 局部放大。
   - **零 PowerShell 原生 Win32**：窗口缩放/最小化/最大化/关闭、多显示器每屏 DPI 枚举、Unicode 剪贴板全部直连 `koffi` + `user32.dll`。
@@ -51,15 +51,24 @@ Windows 桌面控制 + 浏览器智能体插件（DeepSeek Harness 宿主插件�
 
 ### 1. 安装到 DSH Profile
 
-```powershell
-npm i @wobuxcm/dsh-win-tools
-```
+**推荐方式（直接安装 GitHub Release 离线包，始终为最新 0.3.1）：**
 
-在 profile 的 `package.json` 中加入：
+在你的 DSH profile `package.json` 中加入：
 
 ```json
-"dsh": { "profile": { "bundles": ["@wobuxcm/dsh-win-tools"] } }
+{
+  "dependencies": {
+    "@wobuxcm/dsh-win-tools": "https://github.com/wobuxcm/dsh-win-tools/releases/download/v0.3.1/wobuxcm-dsh-win-tools-0.3.1.tgz"
+  },
+  "dsh": {
+    "profile": {
+      "bundles": ["@wobuxcm/dsh-win-tools"]
+    }
+  }
+}
 ```
+
+> 若后续已同步发布到 npm registry，也可直接 `npm i @wobuxcm/dsh-win-tools`。
 
 ### 2. 启用 Muse Chrome 扩展（强烈推荐）
 
@@ -79,8 +88,11 @@ npm i @wobuxcm/dsh-win-tools
 | `PC_SENTINEL_MODE` | `gate` | `gate`（弹窗+侧边栏审批）/ `block`（严格硬拒）/ `allow`（仅记日志） |
 | `PC_BROWSER_WS_PORT` | `19222` | Muse Chrome 扩展本地 WebSocket 监听端口（仅 `127.0.0.1`） |
 | `PC_BROWSER_TOKEN` | 自动生成 | 覆盖 `%DSH_HOME%/browser-bridge.json` 中的鉴权 Token |
+| `PC_BROWSER_EPHEMERAL_TOKEN` | `0` | 设 `1` 每次启动自动生成一次性随机 Token（不在重启间复用） |
 | `PC_INDICATOR` | `1` | 设 `0` 关闭顶部状态条 |
 | `PC_INDICATOR_INTERACTIVE` | `1` | 设 `0` 切回纯鼠标穿透只读状态条 |
+
+> **安全说明**：`%DSH_HOME%\browser-bridge.json` 仅限当前 Windows 用户读写（自动设置 `icacls` ACL），请勿分享该文件；如需随时吊销旧 Token，调用 `pc_browser_tabs(action: "rotate_token")` 或删除该文件后重启即可。
 
 ---
 

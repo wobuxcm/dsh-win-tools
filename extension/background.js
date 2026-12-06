@@ -99,7 +99,7 @@ async function connect() {
     state.ws = ws
     ws.onopen = () => {
       state.connected = true
-      sendWs({ event: 'hello', data: { name: 'dsh-muse-extension', version: '0.3.0' } })
+      sendWs({ event: 'hello', data: { name: 'dsh-muse-extension', version: '0.3.1' } })
       pushLog('system', `Connected to ws://127.0.0.1:${state.port}`)
     }
     ws.onmessage = (ev) => {
