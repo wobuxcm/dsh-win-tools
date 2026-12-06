@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.3.2
+
+### Muse / WorkBuddy 同款页面可视化 + 断线重连根治
+- feat: Chrome 扩展向受控标签页注入独立 Shadow DOM 可视化覆盖层：
+  - 网页四周 **青色呼吸发光光圈**
+  - 平滑移动的 **AI 悬浮虚拟光标 + 点击波纹扩散动效**
+  - 顶部磨砂玻璃悬浮控制条（实时显示操作文本 + 一键 **「接管」/「停止」** 按钮，通过 CDP `Runtime.addBinding` 直连 Service Worker，支持严格 CSP 页面）
+  - 快照与截图自动忽略/避让覆盖层，拖出分组、点击接管或断开时自动销毁
+- fix: 根治 MV3 Service Worker 唤醒后因未先 `loadConfig()` 导致断线不再自动重连的 Bug，并在 `onStartup`/`onInstalled`/`onActivated` 及侧边栏打开时自动重连
+- fix: `pc_browser` 兼容层 `click`/`type` 完整接入 `extension` 通道，避免意外回退 Playwright
+
+### Codex 级稳态桌面 HUD（彻底告别一闪一灭）
+- feat: `bin/indicator.ps1` 会话活跃窗口由 5s 提升至 **45s 双态常驻**：执行期（0~4s）橙灯显示具体中文动作，模型思考期（4~45s）平滑切换为脉冲蓝灯常驻不闪烁；新增 **「接管」/「恢复 AI」/「× 隐藏」** 按钮
+- feat: 新增 4px 透明点击穿透的 **Codex 风格桌面边缘发光边框**（设 `PC_INDICATOR_BORDER=0` 可关闭）
+- feat: 截屏与观察调用同步刷新活跃状态，保持整个 Observe → Think → Act 闭环稳态显示
+
 ## 0.3.1
 
 - feat: `pc_computer` 新增 `stopOnWindowChange`（指定 `targetWindow` 时默认开启），批量动作中途前台窗口意外切换时立即中止剩余步骤（`FOREGROUND_WINDOW_CHANGED`），并在文档中明确批量操作的 **Fail-Fast（遇错即停）** 语义
