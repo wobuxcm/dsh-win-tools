@@ -178,6 +178,27 @@ test('Muse ExtensionBridge RFC 6455 WebSocket auth, RPC, and events', async () =
     assert.equal(events.length, 1)
     assert.equal(events[0].ev, 'take_control')
 
+    // Rotate token: old token must immediately be rejected, new token accepted
+    const oldToken = bridge.token
+    const rot = bridge.rotateToken()
+    assert.equal(rot.ok, true)
+    assert.equal(rot.rotated, true)
+    assert.notEqual(bridge.token, oldToken)
+
+    await assert.rejects(
+      () => new Promise((resolve, reject) => {
+        const stale = new WebSocket(`ws://127.0.0.1:${info.port}?token=${encodeURIComponent(oldToken)}`)
+        stale.onopen = () => { stale.close(); resolve('opened') }
+        stale.onerror = () => reject(new Error('rejected'))
+      }),
+    )
+
+    const ws2 = new WebSocket(`ws://127.0.0.1:${info.port}?token=${encodeURIComponent(bridge.token)}`)
+    await new Promise((resolve, reject) => {
+      ws2.onopen = resolve
+      ws2.onerror = reject
+    })
+    ws2.close()
     ws.close()
   } finally {
     await bridge.stop()
@@ -200,7 +221,7 @@ test('Shared browser snapshot scripts & extension manifest are valid', () => {
   assert.ok(manifest.permissions.includes('sidePanel'))
 })
 
-test('pc_computer batch orchestration, pause abort, and coordinate hint', async () => {
+test('pc_computer fail-fast pause, stopOnWindowChange abort, and coordinate hint', async () => {
   // Verify pause immediately aborts mutating steps
   const pausedRes = await runComputer(
     { actions: [{ action: 'click', x: 100, y: 100 }] },
@@ -208,6 +229,31 @@ test('pc_computer batch orchestration, pause abort, and coordinate hint', async 
   )
   assert.equal(pausedRes.ok, false)
   assert.equal(pausedRes.code, 'PAUSED_BY_USER')
+
+  // Verify stopOnWindowChange aborts remaining steps when foreground window changes mid-batch
+  let fgCalls = 0
+  const driftRes = await runComputer(
+    {
+      stopOnWindowChange: true,
+      actions: [
+        { action: 'wait', ms: 10 },
+        { action: 'type', text: 'should never type into wrong window' },
+      ],
+    },
+    {
+      isPaused: () => false,
+      getForeground: () => {
+        fgCalls += 1
+        return fgCalls === 1
+          ? { pid: 1001, title: 'Notepad', process: 'notepad.exe' }
+          : { pid: 2002, title: 'WeChat', process: 'wechat.exe' }
+      },
+    },
+  )
+  assert.equal(driftRes.ok, false)
+  assert.equal(driftRes.code, 'FOREGROUND_WINDOW_CHANGED')
+  assert.equal(driftRes.step, 1)
+  assert.equal(driftRes.results.length, 1)
 
   // Verify screenshot-only flow returns coordinate metadata cleanly
   const mockShot = async () => ({

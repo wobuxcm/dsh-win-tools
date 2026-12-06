@@ -177,6 +177,7 @@ export function apply(ctx) {
             coordSpace: { type: 'string', enum: ['screenshot', 'normalized', 'physical'], description: 'Coordinate system (default "screenshot" when a shot exists).' },
             screenshotId: { type: 'string', description: 'Optional screenshotId to map coordinates against.' },
             targetWindow: { type: 'string', description: 'Optional window title or hwnd to focus/capture.' },
+            stopOnWindowChange: { type: 'boolean', description: 'Abort remaining batch steps immediately if the foreground window switches mid-batch (default true when targetWindow is set). Batch execution is always fail-fast on pause, Sentinel block, or invalid step.' },
             captureMode: { type: 'string', enum: ['auto', 'background', 'foreground'], description: 'Capture mode for returned screenshot.' },
             returnScreen: { type: 'boolean', description: 'Return a fresh screenshot after actions (default true).' },
             annotate: { type: 'boolean', description: 'Annotate returned screenshot with Set-of-Mark boxes + marks[] table.' },
@@ -194,9 +195,9 @@ export function apply(ctx) {
         // ---------------------------------------------------------------- Muse Browser Agent
         defineTool({
           name: 'pc_browser_tabs',
-          description: 'Muse-style browser session & tab manager. Uses the connected Chrome MV3 extension (reusing real logged-in Chrome inside a dedicated "DSH Agent" Tab Group with background CDP) or seamlessly falls back to a persistent local Chromium session. Actions: status, list, open, switch, close, adopt_active, release, take_control, resume_control, close_session.',
+          description: 'Muse-style browser session & tab manager. Uses the connected Chrome MV3 extension (reusing real logged-in Chrome inside a dedicated "DSH Agent" Tab Group with background CDP) or seamlessly falls back to a persistent local Chromium session. Actions: status, list, open, switch, close, adopt_active, release, take_control, resume_control, close_session, rotate_token.',
           parameters: {
-            action: { type: 'string', required: true, enum: ['status', 'list', 'open', 'switch', 'close', 'adopt_active', 'release', 'take_control', 'resume_control', 'close_session'] },
+            action: { type: 'string', required: true, enum: ['status', 'list', 'open', 'switch', 'close', 'adopt_active', 'release', 'take_control', 'resume_control', 'close_session', 'rotate_token'] },
             channel: { type: 'string', enum: ['auto', 'extension', 'playwright'], description: 'auto prefers connected Chrome extension.' },
             tabId: { type: 'string', description: 'Target tab id (number or pw-* string).' },
             url: { type: 'string', description: 'URL for action=open.' },
